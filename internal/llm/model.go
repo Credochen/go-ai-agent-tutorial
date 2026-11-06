@@ -47,6 +47,7 @@ type ChatRequest struct {
 	Model    string     `json:"model"`
 	Messages []Message  `json:"messages"`
 	Tools    []ToolSpec `json:"tools,omitempty"`
+	Stream   bool       `json:"stream,omitempty"`
 }
 
 type ChatResponse struct {
@@ -65,10 +66,11 @@ type Usage struct {
 }
 
 type ChatChunk struct {
-	ID    string  `json:"id"`
-	Model string  `json:"model"`
-	Delta Message `json:"delta"`
-	Usage *Usage  `json:"usage,omitempty"`
+	ID           string  `json:"id"`
+	Model        string  `json:"model"`
+	Delta        Message `json:"delta"`
+	FinishReason string  `json:"finish_reason,omitempty"`
+	Usage        *Usage  `json:"usage,omitempty"`
 }
 
 type ChatStream interface {

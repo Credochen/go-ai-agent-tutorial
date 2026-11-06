@@ -19,6 +19,7 @@ type ChatModel struct {
 	mu       sync.Mutex
 	steps    []ChatStep
 	requests []llm.ChatRequest
+	repeat   bool
 }
 
 func NewChatModel(steps ...ChatStep) *ChatModel {
@@ -38,7 +39,9 @@ func (m *ChatModel) Chat(ctx context.Context, req llm.ChatRequest) (llm.ChatResp
 	}
 
 	step := m.steps[0]
-	m.steps = m.steps[1:]
+	if !m.repeat {
+		m.steps = m.steps[1:]
+	}
 	return step.Response, step.Err
 }
 
@@ -49,10 +52,12 @@ func (m *ChatModel) Requests() []llm.ChatRequest {
 }
 
 func DefaultChatModel() *ChatModel {
-	return NewChatModel(ChatStep{Response: llm.ChatResponse{
+	model := NewChatModel(ChatStep{Response: llm.ChatResponse{
 		ID:      "mock-chat-1",
 		Model:   "mock-model",
 		Message: llm.Message{Role: llm.RoleAssistant, Content: "这是离线 Mock 的固定回答。"},
 		Usage:   llm.Usage{PromptTokens: 1, CompletionTokens: 1, TotalTokens: 2},
 	}})
+	model.repeat = true
+	return model
 }
