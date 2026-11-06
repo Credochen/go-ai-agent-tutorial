@@ -144,7 +144,8 @@ go run ./cmd/s05-api
 ```bash
 curl -s http://localhost:8082/changes \
   -H 'Content-Type: application/json' \
-  -d '{"tenant_id":"tenant-a","resource_id":"pod/api","action":"restart-pod","expected_version":1,"requested_by":"alice"}'
+  -H 'X-API-Key: local-requester' \
+  -d '{"resource_id":"pod/api","action":"restart-pod","expected_version":1}'
 ```
 
 API 生成 RunID 和默认幂等键，WorkflowID 为 `change-<run_id>`，并拒绝重复 Workflow ID。
@@ -154,16 +155,18 @@ API 生成 RunID 和默认幂等键，WorkflowID 为 `change-<run_id>`，并拒�
 ```bash
 curl -s http://localhost:8082/changes/<run_id>/approval \
   -H 'Content-Type: application/json' \
-  -d '{"approved":true,"approver":"senior-oncall","expected_version":1}'
+  -H 'X-API-Key: local-approver' \
+  -d '{"approved":true,"expected_version":1}'
 ```
 
 状态：
 
 ```bash
-curl -s http://localhost:8082/changes/<run_id>
+curl -s http://localhost:8082/changes/<run_id> \
+  -H 'X-API-Key: local-requester'
 ```
 
-HTTP 示例没有生产认证，仅用于本地联调。生产必须由 API 认证层提供请求人和审批人身份，不能信任自由文本 Approver。
+阶段 7 为本地联调加入 `local-requester` / `local-approver` 两个静态演示凭据，分别授予创建/查询与审批/查询权限。API 从服务端映射得到租户、请求人和审批人，并覆盖请求体中的对应字段。演示凭据不是生产认证方案；真实部署必须接入外部认证、密钥管理和按租户授权，仍不能信任自由文本 Approver。
 
 ## 11. 测试地图
 

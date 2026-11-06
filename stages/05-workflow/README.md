@@ -43,7 +43,8 @@ go run ./cmd/s05-api
 ```bash
 curl -s http://localhost:8082/changes \
   -H 'Content-Type: application/json' \
-  -d '{"tenant_id":"tenant-a","resource_id":"pod/api","action":"restart-pod","expected_version":1,"requested_by":"alice"}'
+  -H 'X-API-Key: local-requester' \
+  -d '{"resource_id":"pod/api","action":"restart-pod","expected_version":1}'
 ```
 
 审批：
@@ -51,14 +52,18 @@ curl -s http://localhost:8082/changes \
 ```bash
 curl -s http://localhost:8082/changes/替换run_id/approval \
   -H 'Content-Type: application/json' \
-  -d '{"approved":true,"approver":"senior-oncall","expected_version":1}'
+  -H 'X-API-Key: local-approver' \
+  -d '{"approved":true,"expected_version":1}'
 ```
 
 查询：
 
 ```bash
-curl -s http://localhost:8082/changes/替换run_id
+curl -s http://localhost:8082/changes/替换run_id \
+  -H 'X-API-Key: local-requester'
 ```
+
+`local-requester` 和 `local-approver` 仅用于本地联调。服务端分别映射到请求人与 `senior-oncall`，请求体中的 `tenant_id`、`requested_by` 和 `approver` 不再作为身份或授权依据；真实部署应替换为外部认证与密钥管理。
 
 ## Worker 重启集成测试
 

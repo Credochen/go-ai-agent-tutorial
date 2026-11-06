@@ -4,7 +4,7 @@
 
 ## 当前进度
 
-- 当前分支：`stage/06-multi-agent`（基于 `stage/05-workflow`）
+- 当前分支：`stage/07-production`（基于 `stage/06-multi-agent`）
 - 阶段 0：工程骨架、环境配置、模型统一契约、离线 Mock（已完成）
 - 阶段 1：OpenAI 兼容 Client、SSE、重试、会话和 Gateway API（已完成）
 - 阶段 2：Tool Calling、工具治理、Agent Loop 和只读运维诊断（已完成）
@@ -12,6 +12,7 @@
 - 阶段 4：MCP Server、Client、Tools、Resources、Prompts 与双传输（已完成）
 - 阶段 5：Temporal Workflow、Activity、Signal/Update、审批与幂等模拟变更（已完成）
 - 阶段 6：Router、结构化 Handoff、Supervisor、冲突裁决与 A/B 评测（已完成）
+- 阶段 7：安全加固、OpenTelemetry、60 条质量回归与 CI 门禁（已完成）
 - 完整计划：[swift-beacon-newton-NSJbY5wA.md](swift-beacon-newton-NSJbY5wA.md)
 - 阶段 1 教程：[stages/01-gateway/TUTORIAL.md](stages/01-gateway/TUTORIAL.md)
 - 阶段 2 教程：[stages/02-agent-loop/TUTORIAL.md](stages/02-agent-loop/TUTORIAL.md)
@@ -19,6 +20,7 @@
 - 阶段 4 教程：[stages/04-mcp/TUTORIAL.md](stages/04-mcp/TUTORIAL.md)
 - 阶段 5 教程：[stages/05-workflow/TUTORIAL.md](stages/05-workflow/TUTORIAL.md)
 - 阶段 6 教程：[stages/06-multi-agent/TUTORIAL.md](stages/06-multi-agent/TUTORIAL.md)
+- 阶段 7 教程：[stages/07-production/TUTORIAL.md](stages/07-production/TUTORIAL.md)
 
 ## 环境要求
 
@@ -32,6 +34,11 @@
 go test ./...
 go test -race ./...
 go vet ./...
+
+# 运行真实安全验收、60 条报告计算 Demo 和脱敏 Trace Demo
+go test -count=1 ./stages/07-production
+go run ./cmd/s07-production -eval
+go run ./cmd/s07-production -trace-demo
 
 # 运行固定回答示例
 go test ./internal/llm/mock -run ExampleDefaultChatModel -v
@@ -78,13 +85,15 @@ internal/
     mock/       # 可脚本化、可记录请求的离线模型
   session/      # 内存会话与上下文裁剪
   metrics/      # 脱敏结构化请求日志
+  observability/ # OpenTelemetry、HTTP Trace 与 Temporal 拦截器
+  security/     # 出站 SSRF 防护与并发限流
   gateway/      # /chat 与 /chat/stream
   identity/     # 可信用户、租户和权限上下文
   tools/        # Registry、Schema、RBAC、超时和审计
   agent/        # Agent Loop、预算和循环检测
   simulators/   # 五类只读运维场景
   rag/          # 切块、混合检索、引用和记忆
-  eval/         # RAG 检索与单/多 Agent A/B 评测
+  eval/         # RAG、多 Agent A/B 与 60 条质量评测
   mcp/          # MCP Server、Host 和 Tool 适配
   workflow/     # Temporal 审批状态机、Activity 和模拟变更
   multiagent/   # Router、Handoff、专家和 Supervisor
@@ -96,6 +105,7 @@ cmd/s04-mcp-client/ # MCP 能力发现与调用 Client
 cmd/s05-api/       # 变更创建、查询和审批 API
 cmd/s05-worker/    # Temporal Worker
 cmd/s06-multi-agent/ # 多专家协作与 30 任务 A/B 评测
+cmd/s07-production/ # 60 条质量报告、质量门禁与 Trace Demo
 stages/
   01-gateway/   # 各阶段说明、公开验收和中文详细教程
 ```
