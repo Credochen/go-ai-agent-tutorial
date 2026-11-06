@@ -7,7 +7,10 @@ import (
 	"sort"
 
 	"go-ai-agent/internal/llm"
+	"go-ai-agent/internal/observability"
 	"go-ai-agent/internal/textutil"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
 type Mode string
@@ -41,13 +44,20 @@ func NewRetriever(chunks []Chunk, embedder llm.Embedder, reranker llm.Reranker) 
 	return &Retriever{chunks: chunks, embedder: embedder, reranker: reranker}
 }
 
-func (r *Retriever) Search(ctx context.Context, req SearchRequest) ([]SearchResult, error) {
+func (r *Retriever) Search(ctx context.Context, req SearchRequest) (output []SearchResult, err error) {
 	if req.TopK <= 0 {
 		req.TopK = 5
 	}
 	if req.Mode == "" {
 		req.Mode = ModeHybrid
 	}
+	ctx, span := observability.Start(ctx, "rag.search",
+		attribute.String("rag.mode", safeSearchMode(req.Mode)), attribute.Int("rag.top_k", req.TopK),
+	)
+	defer func() {
+		span.SetAttributes(attribute.Int("rag.result_count", len(output)))
+		observability.Finish(span, err)
+	}()
 	candidates := make([]Chunk, 0, len(r.chunks))
 	byID := make(map[string]Chunk)
 	for _, chunk := range r.chunks {
@@ -56,6 +66,7 @@ func (r *Retriever) Search(ctx context.Context, req SearchRequest) ([]SearchResu
 			byID[chunk.ChunkID] = chunk
 		}
 	}
+	span.SetAttributes(attribute.Int("rag.candidate_count", len(candidates)))
 	if len(candidates) == 0 {
 		return nil, nil
 	}
@@ -108,6 +119,15 @@ func (r *Retriever) Search(ctx context.Context, req SearchRequest) ([]SearchResu
 		}
 	}
 	return filtered, nil
+}
+
+func safeSearchMode(mode Mode) string {
+	switch mode {
+	case ModeVector, ModeBM25, ModeHybrid:
+		return string(mode)
+	default:
+		return "_unknown"
+	}
 }
 
 func canAccess(chunk Chunk, tenantID, subject string) bool {

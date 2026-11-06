@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go-ai-agent/internal/llm"
+	"go-ai-agent/internal/observability"
 )
 
 type Event struct {
@@ -28,7 +29,10 @@ func NewLogger(logger *slog.Logger) *Logger {
 	return &Logger{logger: logger}
 }
 
-func (l *Logger) Log(_ context.Context, event Event) {
+func (l *Logger) Log(ctx context.Context, event Event) {
+	if traceID := observability.TraceID(ctx); traceID != "" {
+		event.TraceID = traceID
+	}
 	attrs := []any{
 		slog.String("trace_id", event.TraceID),
 		slog.String("operation", event.Operation),

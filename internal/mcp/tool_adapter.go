@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
-	"strings"
+
+	"go-ai-agent/internal/observability"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -28,7 +28,9 @@ func (t *ToolAdapter) Schema() json.RawMessage {
 	return schema
 }
 
-func (t *ToolAdapter) Execute(ctx context.Context, raw json.RawMessage) (any, error) {
+func (t *ToolAdapter) Execute(ctx context.Context, raw json.RawMessage) (output any, err error) {
+	ctx, span := observability.Start(ctx, "mcp.tool.call")
+	defer func() { observability.Finish(span, err) }()
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var arguments map[string]any
@@ -40,17 +42,7 @@ func (t *ToolAdapter) Execute(ctx context.Context, raw json.RawMessage) (any, er
 		return nil, err
 	}
 	if result.IsError {
-		return nil, fmt.Errorf("mcp tool error: %s", contentText(result.Content))
+		return nil, ErrRemoteTool
 	}
 	return result.StructuredContent, nil
-}
-
-func contentText(contents []sdk.Content) string {
-	var text strings.Builder
-	for _, content := range contents {
-		if value, ok := content.(*sdk.TextContent); ok {
-			text.WriteString(value.Text)
-		}
-	}
-	return text.String()
 }

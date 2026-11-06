@@ -5,10 +5,17 @@ import (
 	"fmt"
 
 	"go-ai-agent/internal/llm"
+	"go-ai-agent/internal/observability"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
-func Ingest(ctx context.Context, embedder llm.Embedder, documents []Document) ([]Chunk, error) {
-	var chunks []Chunk
+func Ingest(ctx context.Context, embedder llm.Embedder, documents []Document) (chunks []Chunk, err error) {
+	ctx, span := observability.Start(ctx, "rag.ingest", attribute.Int("rag.document_count", len(documents)))
+	defer func() {
+		span.SetAttributes(attribute.Int("rag.chunk_count", len(chunks)))
+		observability.Finish(span, err)
+	}()
 	for _, document := range documents {
 		documentChunks, err := chunkDocument(document, 500)
 		if err != nil {

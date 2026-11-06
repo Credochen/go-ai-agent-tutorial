@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -8,24 +9,64 @@ import (
 	"strings"
 	"time"
 
+	"go-ai-agent/internal/identity"
+	"go-ai-agent/internal/observability"
+	temporalobs "go-ai-agent/internal/observability/temporal"
 	"go-ai-agent/internal/session"
 	changeworkflow "go-ai-agent/internal/workflow"
 	enums "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/interceptor"
 )
 
-type api struct{ temporal client.Client }
+type temporalAPIClient interface {
+	ExecuteWorkflow(context.Context, client.StartWorkflowOptions, any, ...any) (client.WorkflowRun, error)
+	QueryWorkflow(context.Context, string, string, string, ...any) (converter.EncodedValue, error)
+	SignalWorkflow(context.Context, string, string, string, any) error
+}
+
+type api struct{ temporal temporalAPIClient }
 
 func main() {
-	temporalClient, err := client.Dial(client.Options{HostPort: getenv("TEMPORAL_ADDRESS", "127.0.0.1:7233")})
+	if err := run(); err != nil {
+		log.Printf("change API stopped: %v", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	provider, err := observability.Setup("s05-api", nil)
 	if err != nil {
-		log.Fatal(err)
+		return err
+	}
+	defer func() { _ = provider.Shutdown(context.Background()) }()
+	tracingInterceptor, err := temporalobs.NewTracingInterceptor()
+	if err != nil {
+		return err
+	}
+	temporalClient, err := client.Dial(client.Options{
+		HostPort:     getenv("TEMPORAL_ADDRESS", "127.0.0.1:7233"),
+		Interceptors: []interceptor.ClientInterceptor{tracingInterceptor},
+	})
+	if err != nil {
+		return err
 	}
 	defer temporalClient.Close()
-	handler := &api{temporal: temporalClient}
-	server := &http.Server{Addr: getenv("HTTP_ADDR", ":8082"), Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	keys := map[string]identity.Identity{
+		"local-requester": {Subject: "requester", TenantID: "tenant-a", Permissions: map[string]bool{
+			"change:create": true, "change:read": true,
+		}},
+		"local-approver": {Subject: "senior-oncall", TenantID: "tenant-a", Permissions: map[string]bool{
+			"change:approve": true, "change:read": true,
+		}},
+	}
+	handler := identity.APIKeyMiddleware(keys, &api{temporal: temporalClient})
+	server := &http.Server{
+		Addr: getenv("HTTP_ADDR", ":8082"), Handler: observability.HTTPMiddleware(handler), ReadHeaderTimeout: 5 * time.Second,
+	}
 	log.Printf("change API listening on %s", server.Addr)
-	log.Fatal(server.ListenAndServe())
+	return server.ListenAndServe()
 }
 
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -42,12 +83,19 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) start(w http.ResponseWriter, r *http.Request) {
+	actor, ok := identity.FromContext(r.Context())
+	if !ok || !actor.Has("change:create") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return
+	}
 	var request changeworkflow.ChangeRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&request); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 		return
 	}
 	request.RunID, _ = session.NewID()
+	request.TenantID = actor.TenantID
+	request.RequestedBy = actor.Subject
 	if request.IdempotencyKey == "" {
 		request.IdempotencyKey = request.RunID
 	}
@@ -68,6 +116,11 @@ func (a *api) start(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) state(w http.ResponseWriter, r *http.Request, id string) {
+	actor, ok := identity.FromContext(r.Context())
+	if !ok || !actor.Has("change:read") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return
+	}
 	encoded, err := a.temporal.QueryWorkflow(r.Context(), "change-"+id, "", changeworkflow.GetStateQuery)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "failed to query workflow"})
@@ -82,11 +135,17 @@ func (a *api) state(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func (a *api) approve(w http.ResponseWriter, r *http.Request, id string) {
+	actor, ok := identity.FromContext(r.Context())
+	if !ok || !actor.Has("change:approve") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return
+	}
 	var decision changeworkflow.ApprovalDecision
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&decision); err != nil || decision.Approver == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&decision); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid approval"})
 		return
 	}
+	decision.Approver = actor.Subject
 	if err := a.temporal.SignalWorkflow(r.Context(), "change-"+id, "", changeworkflow.ApprovalSignal, decision); err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "failed to signal approval"})
 		return

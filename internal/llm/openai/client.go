@@ -15,6 +15,12 @@ import (
 	"time"
 
 	"go-ai-agent/internal/llm"
+	"go-ai-agent/internal/observability"
+	"go-ai-agent/internal/security"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 const defaultMaxResponseBytes int64 = 4 << 20
@@ -25,6 +31,7 @@ type Config struct {
 	Model            string
 	HTTPClient       *http.Client
 	Timeout          time.Duration
+	StreamTimeout    time.Duration
 	MaxRetries       int
 	MaxResponseBytes int64
 	RetryBaseDelay   time.Duration
@@ -36,6 +43,8 @@ type Client struct {
 	apiKey           string
 	model            string
 	httpClient       *http.Client
+	streamHTTPClient *http.Client
+	streamTimeout    time.Duration
 	maxResponseBytes int64
 	retry            llm.RetryPolicy
 }
@@ -54,6 +63,15 @@ func NewClient(cfg Config) (*Client, error) {
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: cfg.Timeout}
 	}
+	cfg.HTTPClient, err = security.NewOutboundClient(strings.TrimRight(cfg.BaseURL, "/"), cfg.HTTPClient)
+	if err != nil {
+		return nil, err
+	}
+	streamHTTPClient := *cfg.HTTPClient
+	streamHTTPClient.Timeout = 0
+	if cfg.StreamTimeout <= 0 {
+		cfg.StreamTimeout = 5 * time.Minute
+	}
 	if cfg.RetryBaseDelay <= 0 {
 		cfg.RetryBaseDelay = 200 * time.Millisecond
 	}
@@ -65,6 +83,8 @@ func NewClient(cfg Config) (*Client, error) {
 		apiKey:           cfg.APIKey,
 		model:            cfg.Model,
 		httpClient:       cfg.HTTPClient,
+		streamHTTPClient: &streamHTTPClient,
+		streamTimeout:    cfg.StreamTimeout,
 		maxResponseBytes: cfg.MaxResponseBytes,
 		retry: llm.RetryPolicy{
 			MaxRetries: cfg.MaxRetries,
@@ -74,12 +94,30 @@ func NewClient(cfg Config) (*Client, error) {
 	}, nil
 }
 
-func (c *Client) Chat(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
-	var response llm.ChatResponse
-	err := c.retry.Do(ctx, func() error {
-		var err error
-		response, err = c.chatOnce(ctx, req)
-		return err
+func (c *Client) Chat(ctx context.Context, req llm.ChatRequest) (response llm.ChatResponse, err error) {
+	model := req.Model
+	if model == "" {
+		model = c.model
+	}
+	ctx, span := observability.Start(ctx, "llm.chat",
+		attribute.String("llm.model", model),
+		attribute.Int("llm.message_count", len(req.Messages)),
+		attribute.Int("llm.tool_spec_count", len(req.Tools)),
+	)
+	defer func() {
+		span.SetAttributes(attribute.Int("llm.total_tokens", response.Usage.TotalTokens))
+		observability.Finish(span, err)
+	}()
+	attempt := 0
+	err = c.retry.Do(ctx, func() error {
+		attempt++
+		attemptCtx, attemptSpan := observability.Start(ctx, "llm.chat.attempt",
+			attribute.String("llm.model", model), attribute.Int("llm.attempt", attempt),
+		)
+		var attemptErr error
+		response, attemptErr = c.chatOnce(attemptCtx, req)
+		observability.Finish(attemptSpan, attemptErr)
+		return attemptErr
 	})
 	return response, err
 }
@@ -113,6 +151,14 @@ func (c *Client) chatOnce(ctx context.Context, req llm.ChatRequest) (llm.ChatRes
 }
 
 func (c *Client) do(ctx context.Context, req llm.ChatRequest) (*http.Response, error) {
+	return c.doWithClient(ctx, req, c.httpClient)
+}
+
+func (c *Client) doWithClient(
+	ctx context.Context,
+	req llm.ChatRequest,
+	httpClient *http.Client,
+) (*http.Response, error) {
 	if req.Model == "" {
 		req.Model = c.model
 	}
@@ -127,8 +173,9 @@ func (c *Client) do(ctx context.Context, req llm.ChatRequest) (*http.Response, e
 	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
+	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(httpReq.Header))
 
-	resp, err := c.httpClient.Do(httpReq)
+	resp, err := httpClient.Do(httpReq)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			kind := llm.ErrorTimeout
@@ -184,7 +231,20 @@ func (c *Client) statusError(resp *http.Response) error {
 func readLimited(r io.Reader, limit int64) ([]byte, error) {
 	body, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
-		return nil, &llm.Error{Op: "read response", Kind: llm.ErrorUpstream, Err: err}
+		kind := llm.ErrorUpstream
+		switch {
+		case errors.Is(err, context.Canceled):
+			kind = llm.ErrorCanceled
+		case errors.Is(err, context.DeadlineExceeded):
+			kind = llm.ErrorTimeout
+		default:
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				kind = llm.ErrorTimeout
+				err = errors.Join(context.DeadlineExceeded, err)
+			}
+		}
+		return nil, &llm.Error{Op: "read response", Kind: kind, Err: err}
 	}
 	if int64(len(body)) > limit {
 		return nil, &llm.Error{Op: "read response", Kind: llm.ErrorResponseTooLarge, Err: fmt.Errorf("response exceeds %d bytes", limit)}

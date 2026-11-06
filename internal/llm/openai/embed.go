@@ -4,30 +4,63 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"sort"
 
 	"go-ai-agent/internal/llm"
+	"go-ai-agent/internal/observability"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 func (c *Client) Embed(ctx context.Context, req llm.EmbedRequest) (response llm.EmbedResponse, err error) {
 	if req.Model == "" {
 		req.Model = c.model
 	}
-	err = c.retry.Do(ctx, func() error {
+	ctx, span := observability.Start(ctx, "llm.embed",
+		attribute.String("llm.model", req.Model), attribute.Int("llm.input_count", len(req.Input)),
+	)
+	defer func() {
+		span.SetAttributes(attribute.Int("llm.total_tokens", response.Usage.TotalTokens))
+		observability.Finish(span, err)
+	}()
+	attempt := 0
+	err = c.retry.Do(ctx, func() (attemptErr error) {
+		attempt++
+		attemptCtx, attemptSpan := observability.Start(ctx, "llm.embed.attempt",
+			attribute.String("llm.model", req.Model), attribute.Int("llm.attempt", attempt),
+		)
+		defer func() { observability.Finish(attemptSpan, attemptErr) }()
 		body, marshalErr := json.Marshal(req)
 		if marshalErr != nil {
 			return &llm.Error{Op: "encode embeddings", Kind: llm.ErrorInvalidRequest, Err: marshalErr}
 		}
-		httpReq, requestErr := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/embeddings", bytes.NewReader(body))
+		httpReq, requestErr := http.NewRequestWithContext(attemptCtx, http.MethodPost, c.baseURL+"/embeddings", bytes.NewReader(body))
 		if requestErr != nil {
 			return &llm.Error{Op: "create embeddings", Kind: llm.ErrorInvalidRequest, Err: requestErr}
 		}
 		httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
 		httpReq.Header.Set("Content-Type", "application/json")
+		otel.GetTextMapPropagator().Inject(attemptCtx, propagation.HeaderCarrier(httpReq.Header))
 		resp, doErr := c.httpClient.Do(httpReq)
 		if doErr != nil {
-			return &llm.Error{Op: "embeddings", Kind: llm.ErrorUpstream, Err: doErr}
+			if ctxErr := attemptCtx.Err(); ctxErr != nil {
+				kind := llm.ErrorTimeout
+				if errors.Is(ctxErr, context.Canceled) {
+					kind = llm.ErrorCanceled
+				}
+				return &llm.Error{Op: "embeddings", Kind: kind, Err: ctxErr}
+			}
+			kind := llm.ErrorUpstream
+			var netErr net.Error
+			if errors.As(doErr, &netErr) && netErr.Timeout() {
+				kind = llm.ErrorTimeout
+			}
+			return &llm.Error{Op: "embeddings", Kind: kind, Err: doErr}
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {

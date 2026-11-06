@@ -15,6 +15,8 @@ import (
 	"go-ai-agent/internal/llm/mock"
 	"go-ai-agent/internal/llm/openai"
 	"go-ai-agent/internal/metrics"
+	"go-ai-agent/internal/observability"
+	"go-ai-agent/internal/security"
 	"go-ai-agent/internal/session"
 )
 
@@ -31,6 +33,11 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	provider, err := observability.Setup("s01-gateway", nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = provider.Shutdown(context.Background()) }()
 	var model gateway.Model
 	switch cfg.Provider {
 	case config.ProviderMock:
@@ -45,12 +52,18 @@ func run(logger *slog.Logger) error {
 		}
 	}
 
-	handler := gateway.NewHandler(model, session.NewMemory(), metrics.NewLogger(logger), 4096)
+	handler := gateway.NewHandler(model, session.NewMemory(), metrics.NewLogger(logger), 4096).
+		WithRequestTimeout(cfg.Timeout).WithStreamTimeout(5 * cfg.Timeout)
+	limiter, err := security.NewRateLimiter(20, 20)
+	if err != nil {
+		return err
+	}
 	server := &http.Server{
 		Addr:              getenv("HTTP_ADDR", ":8080"),
-		Handler:           handler,
+		Handler:           observability.HTTPMiddleware(security.RateLimitMiddleware(limiter, handler)),
+		ReadTimeout:       30 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

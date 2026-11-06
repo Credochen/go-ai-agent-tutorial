@@ -2,6 +2,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
+
+	"go-ai-agent/internal/observability"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -22,6 +25,39 @@ func Connect(ctx context.Context, transport sdk.Transport) (*Host, error) {
 func (h *Host) Close() error { return h.session.Close() }
 
 func (h *Host) Session() *sdk.ClientSession { return h.session }
+
+var ErrRemoteTool = errors.New("mcp tool returned an error")
+
+func (h *Host) CallTool(
+	ctx context.Context,
+	params *sdk.CallToolParams,
+) (result *sdk.CallToolResult, err error) {
+	ctx, span := observability.Start(ctx, "mcp.tool.call")
+	defer func() { observability.Finish(span, err) }()
+	result, err = h.session.CallTool(ctx, params)
+	if err == nil && result.IsError {
+		err = ErrRemoteTool
+	}
+	return result, err
+}
+
+func (h *Host) ReadResource(
+	ctx context.Context,
+	params *sdk.ReadResourceParams,
+) (result *sdk.ReadResourceResult, err error) {
+	ctx, span := observability.Start(ctx, "mcp.resource.read")
+	defer func() { observability.Finish(span, err) }()
+	return h.session.ReadResource(ctx, params)
+}
+
+func (h *Host) GetPrompt(
+	ctx context.Context,
+	params *sdk.GetPromptParams,
+) (result *sdk.GetPromptResult, err error) {
+	ctx, span := observability.Start(ctx, "mcp.prompt.get")
+	defer func() { observability.Finish(span, err) }()
+	return h.session.GetPrompt(ctx, params)
+}
 
 type Capabilities struct {
 	Tools     []string

@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 
 	"go-ai-agent/internal/llm"
 	"go-ai-agent/internal/metrics"
+	"go-ai-agent/internal/observability"
 	"go-ai-agent/internal/session"
 )
 
@@ -22,10 +24,12 @@ type Model interface {
 }
 
 type Handler struct {
-	model     Model
-	sessions  *session.Memory
-	logger    *metrics.Logger
-	maxTokens int
+	model          Model
+	sessions       *session.Memory
+	logger         *metrics.Logger
+	maxTokens      int
+	requestTimeout time.Duration
+	streamTimeout  time.Duration
 }
 
 type chatRequest struct {
@@ -49,13 +53,43 @@ func NewHandler(model Model, sessions *session.Memory, logger *metrics.Logger, m
 	if maxTokens <= 0 {
 		maxTokens = 4096
 	}
-	return &Handler{model: model, sessions: sessions, logger: logger, maxTokens: maxTokens}
+	return &Handler{
+		model: model, sessions: sessions, logger: logger, maxTokens: maxTokens,
+		requestTimeout: 30 * time.Second, streamTimeout: 5 * time.Minute,
+	}
+}
+
+func (h *Handler) WithRequestTimeout(timeout time.Duration) *Handler {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	h.requestTimeout = timeout
+	return h
+}
+
+func (h *Handler) WithStreamTimeout(timeout time.Duration) *Handler {
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	h.streamTimeout = timeout
+	return h
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	timeout := h.requestTimeout
+	if r.URL.Path == "/chat/stream" {
+		timeout = h.streamTimeout
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = http.NewResponseController(w).SetWriteDeadline(deadline)
+	}
+	r = r.WithContext(ctx)
+	traceID := requestTraceID(r)
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
-		writeError(w, "", http.StatusMethodNotAllowed, llm.ErrorInvalidRequest)
+		writeError(w, traceID, http.StatusMethodNotAllowed, llm.ErrorInvalidRequest)
 		return
 	}
 	switch r.URL.Path {
@@ -64,7 +98,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/chat/stream":
 		h.stream(w, r)
 	default:
-		writeError(w, "", http.StatusNotFound, llm.ErrorInvalidRequest)
+		writeError(w, traceID, http.StatusNotFound, llm.ErrorInvalidRequest)
 	}
 }
 
@@ -147,16 +181,34 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) decodeRequest(w http.ResponseWriter, r *http.Request) (chatRequest, string, error) {
+func requestTraceID(r *http.Request) string {
+	if traceID := observability.TraceID(r.Context()); traceID != "" {
+		return traceID
+	}
 	traceID, _ := session.NewID()
+	return traceID
+}
+
+func (h *Handler) decodeRequest(w http.ResponseWriter, r *http.Request) (chatRequest, string, error) {
+	traceID := requestTraceID(r)
 	var req chatRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBytes))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&req); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeError(w, traceID, http.StatusRequestEntityTooLarge, llm.ErrorInvalidRequest)
+			return req, traceID, err
+		}
 		writeError(w, traceID, http.StatusBadRequest, llm.ErrorInvalidRequest)
 		return req, traceID, err
 	}
 	if err := ensureEOF(decoder); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeError(w, traceID, http.StatusRequestEntityTooLarge, llm.ErrorInvalidRequest)
+			return req, traceID, err
+		}
 		writeError(w, traceID, http.StatusBadRequest, llm.ErrorInvalidRequest)
 		return req, traceID, err
 	}
@@ -208,10 +260,14 @@ func statusForError(kind llm.ErrorKind) int {
 
 func ensureEOF(decoder *json.Decoder) error {
 	var extra any
-	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		return errors.New("request must contain one JSON object")
+	err := decoder.Decode(&extra)
+	if errors.Is(err, io.EOF) {
+		return nil
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	return errors.New("request must contain one JSON object")
 }
 
 func writeError(w http.ResponseWriter, traceID string, status int, kind llm.ErrorKind) {

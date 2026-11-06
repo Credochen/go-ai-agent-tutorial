@@ -10,6 +10,8 @@ import (
 
 	"go-ai-agent/internal/llm"
 	"go-ai-agent/internal/metrics"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestLoggerRecordsUsageWithoutSecrets(t *testing.T) {
@@ -28,5 +30,22 @@ func TestLoggerRecordsUsageWithoutSecrets(t *testing.T) {
 	}
 	if strings.Contains(output.String(), "api_key") || strings.Contains(output.String(), "\"prompt\"") {
 		t.Fatalf("log contains sensitive fields: %s", output.String())
+	}
+}
+
+func TestLoggerUsesTraceIDFromContext(t *testing.T) {
+	var output bytes.Buffer
+	logger := metrics.NewLogger(slog.New(slog.NewJSONHandler(&output, nil)))
+	spanContext := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID: trace.TraceID{1, 2, 3}, SpanID: trace.SpanID{4, 5, 6},
+	})
+	ctx := trace.ContextWithSpanContext(context.Background(), spanContext)
+	logger.Log(ctx, metrics.Event{TraceID: "untrusted-id", Operation: "chat"})
+	var record map[string]any
+	if err := json.Unmarshal(output.Bytes(), &record); err != nil {
+		t.Fatal(err)
+	}
+	if record["trace_id"] != spanContext.TraceID().String() {
+		t.Fatalf("trace_id = %q, want %q", record["trace_id"], spanContext.TraceID().String())
 	}
 }

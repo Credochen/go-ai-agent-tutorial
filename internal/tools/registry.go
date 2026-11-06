@@ -10,8 +10,12 @@ import (
 
 	"go-ai-agent/internal/identity"
 	"go-ai-agent/internal/llm"
+	"go-ai-agent/internal/observability"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
+// Tool implementations must honor Context cancellation; Go cannot forcibly stop an uncooperative Execute call.
 type Tool interface {
 	Name() string
 	Description() string
@@ -94,6 +98,12 @@ func (r *Registry) ReadOnly(name string) bool {
 
 func (r *Registry) Execute(ctx context.Context, name string, args json.RawMessage) (result json.RawMessage, err error) {
 	started := time.Now()
+	spanToolName := "_unknown"
+	if _, registered := r.tools[name]; registered {
+		spanToolName = name
+	}
+	ctx, span := observability.Start(ctx, "tool.execute", attribute.String("tool.name", spanToolName))
+	defer func() { observability.FinishKind(span, toolErrorKind(err)) }()
 	actor, ok := identity.FromContext(ctx)
 	status := "success"
 	defer func() {
@@ -111,6 +121,7 @@ func (r *Registry) Execute(ctx context.Context, name string, args json.RawMessag
 	if !ok {
 		return nil, &Error{Code: CodeUnknownTool, Tool: name, Err: errors.New("tool is not registered")}
 	}
+	span.SetAttributes(attribute.Bool("tool.read_only", entry.tool.ReadOnly()))
 	if !actor.Has(entry.permission) {
 		return nil, &Error{Code: CodePermissionDenied, Tool: name, Err: fmt.Errorf("permission %s is required", entry.permission)}
 	}
@@ -136,6 +147,27 @@ func (r *Registry) Execute(ctx context.Context, name string, args json.RawMessag
 		return nil, &Error{Code: CodeOutputTooLarge, Tool: name, Err: fmt.Errorf("output exceeds %d bytes", r.maxOutput)}
 	}
 	return result, nil
+}
+
+func toolErrorKind(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	var toolErr *Error
+	if errors.As(err, &toolErr) {
+		switch toolErr.Code {
+		case CodeUnauthenticated, CodePermissionDenied, CodeUnknownTool,
+			CodeInvalidArguments, CodeTimeout, CodeExecution, CodeOutputTooLarge:
+			return string(toolErr.Code)
+		}
+	}
+	return "internal"
 }
 
 func callSafely(ctx context.Context, tool Tool, args json.RawMessage) (any, error) {
