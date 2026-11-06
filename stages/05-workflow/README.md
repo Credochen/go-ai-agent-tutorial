@@ -1,0 +1,69 @@
+# 阶段 5：Temporal Workflow 与人工审批
+
+本阶段基于 `stage/04-mcp`，使用 Temporal Go SDK v1.50.0，实现持久化 Workflow、Activity、Signal 审批、Update/Query 状态读取和幂等模拟变更。
+
+## 核心流程
+
+```text
+CREATED → RUNNING → WAITING_APPROVAL → EXECUTING → VERIFYING → SUCCEEDED
+                         ├→ REJECTED
+                         ├→ APPROVAL_EXPIRED
+                         └→ CANCELLED
+任意 Activity 失败 → FAILED
+```
+
+- `approval` Signal 传递批准或拒绝。
+- `get_state` Update 在运行中读取状态。
+- `get_state_query` Query 供 API 在运行中或完成后读取状态。
+- Activity 重试最多三次；模拟变更按 IdempotencyKey 去重。
+- 执行前重新鉴权并检查资源版本，结果明确 `simulated=true`。
+
+详细教程：[TUTORIAL.md](TUTORIAL.md)。
+
+## 离线验证
+
+```bash
+go test -v ./internal/workflow
+go test ./stages/05-workflow
+```
+
+Temporal Test Suite 使用虚拟时间，覆盖批准、拒绝、审批过期、未授权审批、资源变化、Activity 重试、取消和重复执行，不需要 Temporal 服务。
+
+## 真实服务运行
+
+先启动 Temporal 开发服务（默认 `127.0.0.1:7233`），然后：
+
+```bash
+go run ./cmd/s05-worker
+go run ./cmd/s05-api
+```
+
+创建模拟变更：
+
+```bash
+curl -s http://localhost:8082/changes \
+  -H 'Content-Type: application/json' \
+  -d '{"tenant_id":"tenant-a","resource_id":"pod/api","action":"restart-pod","expected_version":1,"requested_by":"alice"}'
+```
+
+审批：
+
+```bash
+curl -s http://localhost:8082/changes/替换run_id/approval \
+  -H 'Content-Type: application/json' \
+  -d '{"approved":true,"approver":"senior-oncall","expected_version":1}'
+```
+
+查询：
+
+```bash
+curl -s http://localhost:8082/changes/替换run_id
+```
+
+## Worker 重启集成测试
+
+```bash
+TEMPORAL_ADDRESS=127.0.0.1:7233 go test -tags=integration ./test/integration/...
+```
+
+未设置 `TEMPORAL_ADDRESS` 时自动跳过。默认全量测试不依赖 Docker 或真实 Temporal 服务。

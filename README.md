@@ -4,21 +4,23 @@
 
 ## 当前进度
 
-- 当前分支：`stage/04-mcp`（基于 `stage/03-rag`）
+- 当前分支：`stage/05-workflow`（基于 `stage/04-mcp`）
 - 阶段 0：工程骨架、环境配置、模型统一契约、离线 Mock（已完成）
 - 阶段 1：OpenAI 兼容 Client、SSE、重试、会话和 Gateway API（已完成）
 - 阶段 2：Tool Calling、工具治理、Agent Loop 和只读运维诊断（已完成）
 - 阶段 3：Embedding、混合检索、Rerank、引用和分层记忆（已完成）
 - 阶段 4：MCP Server、Client、Tools、Resources、Prompts 与双传输（已完成）
+- 阶段 5：Temporal Workflow、Activity、Signal/Update、审批与幂等模拟变更（已完成）
 - 完整计划：[swift-beacon-newton-NSJbY5wA.md](swift-beacon-newton-NSJbY5wA.md)
 - 阶段 1 教程：[stages/01-gateway/TUTORIAL.md](stages/01-gateway/TUTORIAL.md)
 - 阶段 2 教程：[stages/02-agent-loop/TUTORIAL.md](stages/02-agent-loop/TUTORIAL.md)
 - 阶段 3 教程：[stages/03-rag/TUTORIAL.md](stages/03-rag/TUTORIAL.md)
 - 阶段 4 教程：[stages/04-mcp/TUTORIAL.md](stages/04-mcp/TUTORIAL.md)
+- 阶段 5 教程：[stages/05-workflow/TUTORIAL.md](stages/05-workflow/TUTORIAL.md)
 
 ## 环境要求
 
-- Go 1.25 或更新稳定版（MCP Go SDK v1.8.0 的最低要求）
+- Go 1.26 或更新稳定版（Temporal Go SDK v1.50.0 的最低要求）
 - 默认使用离线 Mock，不需要 API Key、Docker 或网络服务
 - 首次阶段 0 没有第三方 Go 依赖
 
@@ -82,11 +84,14 @@ internal/
   rag/          # 切块、混合检索、引用和记忆
   eval/         # 可重复检索评测
   mcp/          # MCP Server、Host 和 Tool 适配
+  workflow/     # Temporal 审批状态机、Activity 和模拟变更
 cmd/s01-gateway/ # 可启动的离线/真实模型服务
 cmd/s02-ops-agent/ # 只读运维诊断 CLI
 cmd/s03-rag/       # RAG 问答与评测 CLI
 cmd/s04-mcp-server/ # MCP stdio/HTTP Server
 cmd/s04-mcp-client/ # MCP 能力发现与调用 Client
+cmd/s05-api/       # 变更创建、查询和审批 API
+cmd/s05-worker/    # Temporal Worker
 stages/
   01-gateway/   # 阶段说明和中文详细教程
 ```
