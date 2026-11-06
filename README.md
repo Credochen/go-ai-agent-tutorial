@@ -4,11 +4,13 @@
 
 ## 当前进度
 
-- 当前分支：`stage/01-gateway`
+- 当前分支：`stage/02-agent-loop`（基于 `stage/01-gateway`）
 - 阶段 0：工程骨架、环境配置、模型统一契约、离线 Mock（已完成）
 - 阶段 1：OpenAI 兼容 Client、SSE、重试、会话和 Gateway API（已完成）
+- 阶段 2：Tool Calling、工具治理、Agent Loop 和只读运维诊断（已完成）
 - 完整计划：[swift-beacon-newton-NSJbY5wA.md](swift-beacon-newton-NSJbY5wA.md)
-- 阶段教程：[stages/01-gateway/TUTORIAL.md](stages/01-gateway/TUTORIAL.md)
+- 阶段 1 教程：[stages/01-gateway/TUTORIAL.md](stages/01-gateway/TUTORIAL.md)
+- 阶段 2 教程：[stages/02-agent-loop/TUTORIAL.md](stages/02-agent-loop/TUTORIAL.md)
 
 ## 环境要求
 
@@ -68,7 +70,12 @@ internal/
   session/      # 内存会话与上下文裁剪
   metrics/      # 脱敏结构化请求日志
   gateway/      # /chat 与 /chat/stream
+  identity/     # 可信用户、租户和权限上下文
+  tools/        # Registry、Schema、RBAC、超时和审计
+  agent/        # Agent Loop、预算和循环检测
+  simulators/   # 五类只读运维场景
 cmd/s01-gateway/ # 可启动的离线/真实模型服务
+cmd/s02-ops-agent/ # 只读运维诊断 CLI
 stages/
   01-gateway/   # 阶段说明和中文详细教程
 ```
