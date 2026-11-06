@@ -6,7 +6,7 @@
 
 - 当前分支：`stage/01-gateway`
 - 阶段 0：工程骨架、环境配置、模型统一契约、离线 Mock（已完成）
-- 阶段 1：LLM Gateway（待实现）
+- 阶段 1：OpenAI 兼容 Client、SSE、重试、会话和 Gateway API（已完成）
 - 完整计划：[swift-beacon-newton-NSJbY5wA.md](swift-beacon-newton-NSJbY5wA.md)
 - 阶段教程：[stages/01-gateway/TUTORIAL.md](stages/01-gateway/TUTORIAL.md)
 
@@ -25,6 +25,11 @@ go vet ./...
 
 # 运行固定回答示例
 go test ./internal/llm/mock -run ExampleDefaultChatModel -v
+
+# 启动离线 Gateway（另一个终端执行 curl）
+go run ./cmd/s01-gateway
+curl -s http://localhost:8080/chat -H 'Content-Type: application/json' -d '{"message":"你好"}'
+curl -N http://localhost:8080/chat/stream -H 'Content-Type: application/json' -d '{"message":"请流式回答"}'
 ```
 
 也可以使用 `make check` 执行默认验证，使用 `make fmt` 格式化代码。
@@ -58,7 +63,12 @@ internal/
   config/       # 环境变量加载与启动校验
   llm/
     model.go    # Chat、Stream、Embedding、Rerank 小接口
-    mock/       # 可脚本化、可记录请求的离线 ChatModel
+    openai/     # OpenAI 兼容 HTTP Client 与 SSE
+    mock/       # 可脚本化、可记录请求的离线模型
+  session/      # 内存会话与上下文裁剪
+  metrics/      # 脱敏结构化请求日志
+  gateway/      # /chat 与 /chat/stream
+cmd/s01-gateway/ # 可启动的离线/真实模型服务
 stages/
   01-gateway/   # 阶段说明和中文详细教程
 ```
