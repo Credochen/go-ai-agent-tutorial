@@ -1,0 +1,66 @@
+# Go AI Agent：从入门到生产级实战
+
+本仓库把原始 HTML 教程落地为可运行、可测试的 Go 学习项目。采用单 Go Module，八个阶段按 Git 分支顺序累积开发。
+
+## 当前进度
+
+- 当前分支：`stage/01-gateway`
+- 阶段 0：工程骨架、环境配置、模型统一契约、离线 Mock（已完成）
+- 阶段 1：LLM Gateway（待实现）
+- 完整计划：[swift-beacon-newton-NSJbY5wA.md](swift-beacon-newton-NSJbY5wA.md)
+- 阶段教程：[stages/01-gateway/TUTORIAL.md](stages/01-gateway/TUTORIAL.md)
+
+## 环境要求
+
+- Go 1.24 或更新稳定版
+- 默认使用离线 Mock，不需要 API Key、Docker 或网络服务
+- 首次阶段 0 没有第三方 Go 依赖
+
+## 验证与离线 Demo
+
+```bash
+go test ./...
+go test -race ./...
+go vet ./...
+
+# 运行固定回答示例
+go test ./internal/llm/mock -run ExampleDefaultChatModel -v
+```
+
+也可以使用 `make check` 执行默认验证，使用 `make fmt` 格式化代码。
+
+## 配置
+
+程序只读取环境变量，不自动加载 `.env`。`.env.example` 仅提供安全示例，真实密钥写入本地 `.env` 后由 shell 或启动工具注入，不要提交。
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `LLM_PROVIDER` | `mock` | `mock` 或 `openai` |
+| `LLM_BASE_URL` | 空 | OpenAI 兼容服务地址，真实模式必填 |
+| `LLM_API_KEY` | 空 | API 密钥，真实模式必填 |
+| `LLM_MODEL` | `mock-model` | 模型名称 |
+| `LLM_TIMEOUT` | `30s` | 请求超时，必须大于零 |
+| `LLM_MAX_RETRIES` | `3` | 最大额外重试次数，范围 0–10 |
+
+真实 OpenAI 兼容模式示例：
+
+```bash
+export LLM_PROVIDER=openai
+export LLM_BASE_URL='https://你的服务地址/v1'
+export LLM_API_KEY='你的真实密钥'
+export LLM_MODEL='你的模型名'
+```
+
+## 当前结构
+
+```text
+internal/
+  config/       # 环境变量加载与启动校验
+  llm/
+    model.go    # Chat、Stream、Embedding、Rerank 小接口
+    mock/       # 可脚本化、可记录请求的离线 ChatModel
+stages/
+  01-gateway/   # 阶段说明和中文详细教程
+```
+
+后续阶段会复用这些契约，不另写一套不兼容的模型消息结构。
