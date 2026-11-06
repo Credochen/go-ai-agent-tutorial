@@ -4,19 +4,21 @@
 
 ## 当前进度
 
-- 当前分支：`stage/05-workflow`（基于 `stage/04-mcp`）
+- 当前分支：`stage/06-multi-agent`（基于 `stage/05-workflow`）
 - 阶段 0：工程骨架、环境配置、模型统一契约、离线 Mock（已完成）
 - 阶段 1：OpenAI 兼容 Client、SSE、重试、会话和 Gateway API（已完成）
 - 阶段 2：Tool Calling、工具治理、Agent Loop 和只读运维诊断（已完成）
 - 阶段 3：Embedding、混合检索、Rerank、引用和分层记忆（已完成）
 - 阶段 4：MCP Server、Client、Tools、Resources、Prompts 与双传输（已完成）
 - 阶段 5：Temporal Workflow、Activity、Signal/Update、审批与幂等模拟变更（已完成）
+- 阶段 6：Router、结构化 Handoff、Supervisor、冲突裁决与 A/B 评测（已完成）
 - 完整计划：[swift-beacon-newton-NSJbY5wA.md](swift-beacon-newton-NSJbY5wA.md)
 - 阶段 1 教程：[stages/01-gateway/TUTORIAL.md](stages/01-gateway/TUTORIAL.md)
 - 阶段 2 教程：[stages/02-agent-loop/TUTORIAL.md](stages/02-agent-loop/TUTORIAL.md)
 - 阶段 3 教程：[stages/03-rag/TUTORIAL.md](stages/03-rag/TUTORIAL.md)
 - 阶段 4 教程：[stages/04-mcp/TUTORIAL.md](stages/04-mcp/TUTORIAL.md)
 - 阶段 5 教程：[stages/05-workflow/TUTORIAL.md](stages/05-workflow/TUTORIAL.md)
+- 阶段 6 教程：[stages/06-multi-agent/TUTORIAL.md](stages/06-multi-agent/TUTORIAL.md)
 
 ## 环境要求
 
@@ -82,9 +84,10 @@ internal/
   agent/        # Agent Loop、预算和循环检测
   simulators/   # 五类只读运维场景
   rag/          # 切块、混合检索、引用和记忆
-  eval/         # 可重复检索评测
+  eval/         # RAG 检索与单/多 Agent A/B 评测
   mcp/          # MCP Server、Host 和 Tool 适配
   workflow/     # Temporal 审批状态机、Activity 和模拟变更
+  multiagent/   # Router、Handoff、专家和 Supervisor
 cmd/s01-gateway/ # 可启动的离线/真实模型服务
 cmd/s02-ops-agent/ # 只读运维诊断 CLI
 cmd/s03-rag/       # RAG 问答与评测 CLI
@@ -92,8 +95,9 @@ cmd/s04-mcp-server/ # MCP stdio/HTTP Server
 cmd/s04-mcp-client/ # MCP 能力发现与调用 Client
 cmd/s05-api/       # 变更创建、查询和审批 API
 cmd/s05-worker/    # Temporal Worker
+cmd/s06-multi-agent/ # 多专家协作与 30 任务 A/B 评测
 stages/
-  01-gateway/   # 阶段说明和中文详细教程
+  01-gateway/   # 各阶段说明、公开验收和中文详细教程
 ```
 
 后续阶段会复用这些契约，不另写一套不兼容的模型消息结构。
