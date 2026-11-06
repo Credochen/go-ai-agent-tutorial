@@ -4,13 +4,15 @@
 
 ## 当前进度
 
-- 当前分支：`stage/02-agent-loop`（基于 `stage/01-gateway`）
+- 当前分支：`stage/03-rag`（基于 `stage/02-agent-loop`）
 - 阶段 0：工程骨架、环境配置、模型统一契约、离线 Mock（已完成）
 - 阶段 1：OpenAI 兼容 Client、SSE、重试、会话和 Gateway API（已完成）
 - 阶段 2：Tool Calling、工具治理、Agent Loop 和只读运维诊断（已完成）
+- 阶段 3：Embedding、混合检索、Rerank、引用和分层记忆（已完成）
 - 完整计划：[swift-beacon-newton-NSJbY5wA.md](swift-beacon-newton-NSJbY5wA.md)
 - 阶段 1 教程：[stages/01-gateway/TUTORIAL.md](stages/01-gateway/TUTORIAL.md)
 - 阶段 2 教程：[stages/02-agent-loop/TUTORIAL.md](stages/02-agent-loop/TUTORIAL.md)
+- 阶段 3 教程：[stages/03-rag/TUTORIAL.md](stages/03-rag/TUTORIAL.md)
 
 ## 环境要求
 
@@ -45,7 +47,8 @@ curl -N http://localhost:8080/chat/stream -H 'Content-Type: application/json' -d
 | `LLM_PROVIDER` | `mock` | `mock` 或 `openai` |
 | `LLM_BASE_URL` | 空 | OpenAI 兼容服务地址，真实模式必填 |
 | `LLM_API_KEY` | 空 | API 密钥，真实模式必填 |
-| `LLM_MODEL` | `mock-model` | 模型名称 |
+| `LLM_MODEL` | `mock-model` | 生成模型名称 |
+| `LLM_EMBEDDING_MODEL` | `mock-embedding` | Embedding 模型名称，真实模式建议显式设置 |
 | `LLM_TIMEOUT` | `30s` | 请求超时，必须大于零 |
 | `LLM_MAX_RETRIES` | `3` | 最大额外重试次数，范围 0–10 |
 
@@ -74,8 +77,11 @@ internal/
   tools/        # Registry、Schema、RBAC、超时和审计
   agent/        # Agent Loop、预算和循环检测
   simulators/   # 五类只读运维场景
+  rag/          # 切块、混合检索、引用和记忆
+  eval/         # 可重复检索评测
 cmd/s01-gateway/ # 可启动的离线/真实模型服务
 cmd/s02-ops-agent/ # 只读运维诊断 CLI
+cmd/s03-rag/       # RAG 问答与评测 CLI
 stages/
   01-gateway/   # 阶段说明和中文详细教程
 ```

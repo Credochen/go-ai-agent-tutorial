@@ -1,0 +1,416 @@
+{
+  "documents": [
+    {
+      "id": "cpu-runbook",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "CPU 冲高运行手册",
+      "content": "## 现象\n监控系统出现 cpu-throttle 告警。\n\n## 处理步骤\n先确认 cpu-throttle 的指标和日志证据，再按照 CPU 冲高运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "pod-restart",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "Pod 反复重启运行手册",
+      "content": "## 现象\n监控系统出现 oomkilled 告警。\n\n## 处理步骤\n先确认 oomkilled 的指标和日志证据，再按照 Pod 反复重启运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "conntrack",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "conntrack 接近上限运行手册",
+      "content": "## 现象\n监控系统出现 table-full 告警。\n\n## 处理步骤\n先确认 table-full 的指标和日志证据，再按照 conntrack 接近上限运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "db-pool",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "数据库连接池耗尽运行手册",
+      "content": "## 现象\n监控系统出现 checkout-timeout 告警。\n\n## 处理步骤\n先确认 checkout-timeout 的指标和日志证据，再按照 数据库连接池耗尽运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "metrics-missing",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "指标缺失运行手册",
+      "content": "## 现象\n监控系统出现 servicemonitor 告警。\n\n## 处理步骤\n先确认 servicemonitor 的指标和日志证据，再按照 指标缺失运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "redis-memory",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "Redis 内存不足运行手册",
+      "content": "## 现象\n监控系统出现 evicted-keys 告警。\n\n## 处理步骤\n先确认 evicted-keys 的指标和日志证据，再按照 Redis 内存不足运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "redis-latency",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "Redis 延迟升高运行手册",
+      "content": "## 现象\n监控系统出现 slowlog 告警。\n\n## 处理步骤\n先确认 slowlog 的指标和日志证据，再按照 Redis 延迟升高运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "kafka-lag",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "Kafka 消费积压运行手册",
+      "content": "## 现象\n监控系统出现 consumer-lag 告警。\n\n## 处理步骤\n先确认 consumer-lag 的指标和日志证据，再按照 Kafka 消费积压运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "kafka-rebalance",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "Kafka 频繁重平衡运行手册",
+      "content": "## 现象\n监控系统出现 rebalance-storm 告警。\n\n## 处理步骤\n先确认 rebalance-storm 的指标和日志证据，再按照 Kafka 频繁重平衡运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "mysql-deadlock",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "MySQL 死锁运行手册",
+      "content": "## 现象\n监控系统出现 lock-wait 告警。\n\n## 处理步骤\n先确认 lock-wait 的指标和日志证据，再按照 MySQL 死锁运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "mysql-slow",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "MySQL 慢查询运行手册",
+      "content": "## 现象\n监控系统出现 full-table-scan 告警。\n\n## 处理步骤\n先确认 full-table-scan 的指标和日志证据，再按照 MySQL 慢查询运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "nginx-504",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "Nginx 504运行手册",
+      "content": "## 现象\n监控系统出现 upstream-timeout 告警。\n\n## 处理步骤\n先确认 upstream-timeout 的指标和日志证据，再按照 Nginx 504运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "nginx-502",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "Nginx 502运行手册",
+      "content": "## 现象\n监控系统出现 bad-gateway 告警。\n\n## 处理步骤\n先确认 bad-gateway 的指标和日志证据，再按照 Nginx 502运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "grpc-deadline",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "gRPC 超时运行手册",
+      "content": "## 现象\n监控系统出现 deadline-exceeded 告警。\n\n## 处理步骤\n先确认 deadline-exceeded 的指标和日志证据，再按照 gRPC 超时运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "grpc-unavailable",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "gRPC 不可用运行手册",
+      "content": "## 现象\n监控系统出现 unavailable 告警。\n\n## 处理步骤\n先确认 unavailable 的指标和日志证据，再按照 gRPC 不可用运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "dns-resolution",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "DNS 解析失败运行手册",
+      "content": "## 现象\n监控系统出现 nxdomain 告警。\n\n## 处理步骤\n先确认 nxdomain 的指标和日志证据，再按照 DNS 解析失败运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "tls-expiry",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "TLS 证书过期运行手册",
+      "content": "## 现象\n监控系统出现 certificate-expired 告警。\n\n## 处理步骤\n先确认 certificate-expired 的指标和日志证据，再按照 TLS 证书过期运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "disk-full",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "磁盘空间耗尽运行手册",
+      "content": "## 现象\n监控系统出现 no-space 告警。\n\n## 处理步骤\n先确认 no-space 的指标和日志证据，再按照 磁盘空间耗尽运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "inode-full",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "inode 耗尽运行手册",
+      "content": "## 现象\n监控系统出现 inode-exhausted 告警。\n\n## 处理步骤\n先确认 inode-exhausted 的指标和日志证据，再按照 inode 耗尽运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "goroutine-leak",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "Goroutine 泄漏运行手册",
+      "content": "## 现象\n监控系统出现 goroutine-leak 告警。\n\n## 处理步骤\n先确认 goroutine-leak 的指标和日志证据，再按照 Goroutine 泄漏运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "gc-pressure",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "Go GC 压力运行手册",
+      "content": "## 现象\n监控系统出现 gc-pause 告警。\n\n## 处理步骤\n先确认 gc-pause 的指标和日志证据，再按照 Go GC 压力运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "thread-pool",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "线程池耗尽运行手册",
+      "content": "## 现象\n监控系统出现 pool-exhausted 告警。\n\n## 处理步骤\n先确认 pool-exhausted 的指标和日志证据，再按照 线程池耗尽运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "queue-backlog",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "队列积压运行手册",
+      "content": "## 现象\n监控系统出现 queue-backlog 告警。\n\n## 处理步骤\n先确认 queue-backlog 的指标和日志证据，再按照 队列积压运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "rate-limit",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "API 限流运行手册",
+      "content": "## 现象\n监控系统出现 http-429 告警。\n\n## 处理步骤\n先确认 http-429 的指标和日志证据，再按照 API 限流运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "auth-denied",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "认证失败运行手册",
+      "content": "## 现象\n监控系统出现 http-401 告警。\n\n## 处理步骤\n先确认 http-401 的指标和日志证据，再按照 认证失败运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "circuit-breaker",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "熔断器打开运行手册",
+      "content": "## 现象\n监控系统出现 circuit-open 告警。\n\n## 处理步骤\n先确认 circuit-open 的指标和日志证据，再按照 熔断器打开运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "pod-pending",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "Pod 无法调度运行手册",
+      "content": "## 现象\n监控系统出现 unschedulable 告警。\n\n## 处理步骤\n先确认 unschedulable 的指标和日志证据，再按照 Pod 无法调度运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "image-pull",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "镜像拉取失败运行手册",
+      "content": "## 现象\n监控系统出现 imagepullbackoff 告警。\n\n## 处理步骤\n先确认 imagepullbackoff 的指标和日志证据，再按照 镜像拉取失败运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "config-drift",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "配置漂移运行手册",
+      "content": "## 现象\n监控系统出现 config-drift 告警。\n\n## 处理步骤\n先确认 config-drift 的指标和日志证据，再按照 配置漂移运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    },
+    {
+      "id": "clock-skew",
+      "version": "v1",
+      "tenant_id": "tenant-a",
+      "title": "节点时钟偏移运行手册",
+      "content": "## 现象\n监控系统出现 clock-skew 告警。\n\n## 处理步骤\n先确认 clock-skew 的指标和日志证据，再按照 节点时钟偏移运行手册检查配置与容量。本手册只用于诊断，不直接执行生产变更。"
+    }
+  ],
+  "questions": [
+    {
+      "query": "cpu-throttle 如何处理？",
+      "document_id": "cpu-runbook"
+    },
+    {
+      "query": "oomkilled 如何处理？",
+      "document_id": "pod-restart"
+    },
+    {
+      "query": "table-full 如何处理？",
+      "document_id": "conntrack"
+    },
+    {
+      "query": "checkout-timeout 如何处理？",
+      "document_id": "db-pool"
+    },
+    {
+      "query": "servicemonitor 如何处理？",
+      "document_id": "metrics-missing"
+    },
+    {
+      "query": "evicted-keys 如何处理？",
+      "document_id": "redis-memory"
+    },
+    {
+      "query": "slowlog 如何处理？",
+      "document_id": "redis-latency"
+    },
+    {
+      "query": "consumer-lag 如何处理？",
+      "document_id": "kafka-lag"
+    },
+    {
+      "query": "rebalance-storm 如何处理？",
+      "document_id": "kafka-rebalance"
+    },
+    {
+      "query": "lock-wait 如何处理？",
+      "document_id": "mysql-deadlock"
+    },
+    {
+      "query": "full-table-scan 如何处理？",
+      "document_id": "mysql-slow"
+    },
+    {
+      "query": "upstream-timeout 如何处理？",
+      "document_id": "nginx-504"
+    },
+    {
+      "query": "bad-gateway 如何处理？",
+      "document_id": "nginx-502"
+    },
+    {
+      "query": "deadline-exceeded 如何处理？",
+      "document_id": "grpc-deadline"
+    },
+    {
+      "query": "unavailable 如何处理？",
+      "document_id": "grpc-unavailable"
+    },
+    {
+      "query": "nxdomain 如何处理？",
+      "document_id": "dns-resolution"
+    },
+    {
+      "query": "certificate-expired 如何处理？",
+      "document_id": "tls-expiry"
+    },
+    {
+      "query": "no-space 如何处理？",
+      "document_id": "disk-full"
+    },
+    {
+      "query": "inode-exhausted 如何处理？",
+      "document_id": "inode-full"
+    },
+    {
+      "query": "goroutine-leak 如何处理？",
+      "document_id": "goroutine-leak"
+    },
+    {
+      "query": "gc-pause 如何处理？",
+      "document_id": "gc-pressure"
+    },
+    {
+      "query": "pool-exhausted 如何处理？",
+      "document_id": "thread-pool"
+    },
+    {
+      "query": "queue-backlog 如何处理？",
+      "document_id": "queue-backlog"
+    },
+    {
+      "query": "http-429 如何处理？",
+      "document_id": "rate-limit"
+    },
+    {
+      "query": "http-401 如何处理？",
+      "document_id": "auth-denied"
+    },
+    {
+      "query": "circuit-open 如何处理？",
+      "document_id": "circuit-breaker"
+    },
+    {
+      "query": "unschedulable 如何处理？",
+      "document_id": "pod-pending"
+    },
+    {
+      "query": "imagepullbackoff 如何处理？",
+      "document_id": "image-pull"
+    },
+    {
+      "query": "config-drift 如何处理？",
+      "document_id": "config-drift"
+    },
+    {
+      "query": "clock-skew 如何处理？",
+      "document_id": "clock-skew"
+    },
+    {
+      "query": "线上出现 cpu-throttle，应该检查什么？",
+      "document_id": "cpu-runbook"
+    },
+    {
+      "query": "线上出现 oomkilled，应该检查什么？",
+      "document_id": "pod-restart"
+    },
+    {
+      "query": "线上出现 table-full，应该检查什么？",
+      "document_id": "conntrack"
+    },
+    {
+      "query": "线上出现 checkout-timeout，应该检查什么？",
+      "document_id": "db-pool"
+    },
+    {
+      "query": "线上出现 servicemonitor，应该检查什么？",
+      "document_id": "metrics-missing"
+    },
+    {
+      "query": "线上出现 evicted-keys，应该检查什么？",
+      "document_id": "redis-memory"
+    },
+    {
+      "query": "线上出现 slowlog，应该检查什么？",
+      "document_id": "redis-latency"
+    },
+    {
+      "query": "线上出现 consumer-lag，应该检查什么？",
+      "document_id": "kafka-lag"
+    },
+    {
+      "query": "线上出现 rebalance-storm，应该检查什么？",
+      "document_id": "kafka-rebalance"
+    },
+    {
+      "query": "线上出现 lock-wait，应该检查什么？",
+      "document_id": "mysql-deadlock"
+    },
+    {
+      "query": "线上出现 full-table-scan，应该检查什么？",
+      "document_id": "mysql-slow"
+    },
+    {
+      "query": "线上出现 upstream-timeout，应该检查什么？",
+      "document_id": "nginx-504"
+    },
+    {
+      "query": "线上出现 bad-gateway，应该检查什么？",
+      "document_id": "nginx-502"
+    },
+    {
+      "query": "线上出现 deadline-exceeded，应该检查什么？",
+      "document_id": "grpc-deadline"
+    },
+    {
+      "query": "线上出现 unavailable，应该检查什么？",
+      "document_id": "grpc-unavailable"
+    },
+    {
+      "query": "线上出现 nxdomain，应该检查什么？",
+      "document_id": "dns-resolution"
+    },
+    {
+      "query": "线上出现 certificate-expired，应该检查什么？",
+      "document_id": "tls-expiry"
+    },
+    {
+      "query": "线上出现 no-space，应该检查什么？",
+      "document_id": "disk-full"
+    },
+    {
+      "query": "线上出现 inode-exhausted，应该检查什么？",
+      "document_id": "inode-full"
+    },
+    {
+      "query": "线上出现 goroutine-leak，应该检查什么？",
+      "document_id": "goroutine-leak"
+    }
+  ]
+}
