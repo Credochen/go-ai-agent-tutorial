@@ -249,6 +249,35 @@ func TestConcurrentSaveRunHasOneCASWinner(t *testing.T) {
 	}
 }
 
+func TestListActiveReturnsOnlyRecoverableRuns(t *testing.T) {
+	repository := memory.New()
+	ctx := context.Background()
+	queued := testRun("tenant-a", "queued", "key-queued")
+	if _, err := repository.CreateRun(ctx, &queued, nil); err != nil {
+		t.Fatal(err)
+	}
+	succeeded := testRun("tenant-a", "succeeded", "key-succeeded")
+	succeeded.Status = store.StatusSucceeded
+	if _, err := repository.CreateRun(ctx, &succeeded, nil); err != nil {
+		t.Fatal(err)
+	}
+	change := testRun("tenant-b", "change", "key-change")
+	change.Kind = store.KindSimulatedChange
+	change.Status = store.StatusWaitingApproval
+	if _, err := repository.CreateRun(ctx, &change, nil); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := repository.ListActive(ctx, 10)
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("ListActive = %+v, %v", runs, err)
+	}
+	for _, run := range runs {
+		if run.Status == store.StatusSucceeded {
+			t.Fatalf("terminal run returned: %+v", run)
+		}
+	}
+}
+
 func TestReturnedValuesAreDeepCopied(t *testing.T) {
 	repository := memory.New()
 	ctx := context.Background()

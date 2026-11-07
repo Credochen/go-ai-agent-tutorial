@@ -111,7 +111,7 @@ func safeMethod(method string) string {
 
 func safeRoute(path string) string {
 	switch path {
-	case "/chat", "/chat/stream", "/changes":
+	case "/chat", "/chat/stream", "/changes", "/api/runs", "/api/tools":
 		return path
 	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
@@ -121,6 +121,19 @@ func safeRoute(path string) string {
 		}
 		if len(parts) == 3 && parts[2] == "approval" {
 			return "/changes/{change}/approval"
+		}
+	}
+	if len(parts) >= 3 && parts[0] == "api" && parts[2] != "" {
+		if parts[1] == "runs" {
+			if len(parts) == 3 {
+				return "/api/runs/{run}"
+			}
+			if len(parts) == 4 && parts[3] == "events" {
+				return "/api/runs/{run}/events"
+			}
+		}
+		if parts[1] == "approvals" && len(parts) == 4 && parts[3] == "decision" {
+			return "/api/approvals/{approval}/decision"
 		}
 	}
 	return "not_found"

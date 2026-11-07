@@ -172,6 +172,43 @@ func (s *Store) GetRun(ctx context.Context, tenantID, runID string) (store.Run, 
 	return run, nil
 }
 
+func (s *Store) ListActive(ctx context.Context, limit int) ([]store.Run, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 100
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT tenant_id, run_id FROM agent_runs
+		WHERE status IN ('queued', 'running', 'waiting_approval') ORDER BY created_at, run_id LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("mysql: list active runs: %w", err)
+	}
+	type runRef struct{ tenantID, runID string }
+	refs := make([]runRef, 0)
+	for rows.Next() {
+		var ref runRef
+		if err := rows.Scan(&ref.tenantID, &ref.runID); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("mysql: scan active run: %w", err)
+		}
+		refs = append(refs, ref)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("mysql: iterate active runs: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("mysql: close active runs: %w", err)
+	}
+	runs := make([]store.Run, 0, len(refs))
+	for _, ref := range refs {
+		run, err := s.GetRun(ctx, ref.tenantID, ref.runID)
+		if err != nil {
+			return nil, err
+		}
+		runs = append(runs, run)
+	}
+	return runs, nil
+}
+
 func (s *Store) SaveRun(ctx context.Context, run *store.Run, expectedVersion uint64, event store.Event) (store.Event, error) {
 	if run == nil {
 		return store.Event{}, store.ErrInvalid

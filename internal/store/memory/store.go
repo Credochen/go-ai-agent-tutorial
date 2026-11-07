@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"sort"
 	"sync"
 	"time"
 
@@ -90,6 +91,30 @@ func (s *Store) GetRun(_ context.Context, tenantID, runID string) (store.Run, er
 		return store.Run{}, store.ErrNotFound
 	}
 	return cloneRun(run), nil
+}
+
+func (s *Store) ListActive(_ context.Context, limit int) ([]store.Run, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 100
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	runs := make([]store.Run, 0)
+	for _, run := range s.runs {
+		if run.Status != store.StatusSucceeded && run.Status != store.StatusFailed && run.Status != store.StatusRejected && run.Status != store.StatusCancelled {
+			runs = append(runs, cloneRun(run))
+		}
+	}
+	sort.Slice(runs, func(i, j int) bool {
+		if runs[i].CreatedAt.Equal(runs[j].CreatedAt) {
+			return runs[i].ID < runs[j].ID
+		}
+		return runs[i].CreatedAt.Before(runs[j].CreatedAt)
+	})
+	if len(runs) > limit {
+		runs = runs[:limit]
+	}
+	return runs, nil
 }
 
 func (s *Store) SaveRun(_ context.Context, run *store.Run, expectedVersion uint64, event store.Event) (store.Event, error) {
