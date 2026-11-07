@@ -1,0 +1,91 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: workbench
+  labels:
+    app: api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: go-ai-agent/workbench:latest
+          command: ["/app/workbench-api"]
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: PORT
+              value: "8080"
+            - name: MYSQL_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: workbench-secrets
+                  key: MYSQL_DSN
+            - name: QDRANT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: workbench-secrets
+                  key: QDRANT_URL
+            - name: QDRANT_COLLECTION
+              valueFrom:
+                secretKeyRef:
+                  name: workbench-secrets
+                  key: QDRANT_COLLECTION
+            - name: TEMPORAL_ADDRESS
+              valueFrom:
+                secretKeyRef:
+                  name: workbench-secrets
+                  key: TEMPORAL_ADDRESS
+            - name: OTEL_SERVICE_NAME
+              value: workbench-api
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: workbench
+spec:
+  selector:
+    app: api
+  ports:
+    - port: 8080
+      targetPort: http

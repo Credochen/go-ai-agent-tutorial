@@ -1,0 +1,149 @@
+name: go-ai-agent-workbench
+
+# 说明：
+# - Go 服务共用一个自建镜像（deploy/build/Dockerfile），二进制由 `make docker-build` 交叉编译产出。
+# - MySQL/Qdrant/Temporal 使用本地已有镜像；Redis 未部署：当前代码没有缓存/限流消费者，
+#   部署一个无人使用的 Redis 只会造成虚假的安全感（计划约束：不得虚假宣称已启用）。
+# - 对外仅暴露 web(8090)、api(8080)、temporal-ui(8081)；MySQL/Qdrant 仅限内部网络访问。
+
+x-workbench-image: &workbench-image
+  image: go-ai-agent/workbench:latest
+  build:
+    context: ../..
+    dockerfile: deploy/build/Dockerfile
+
+x-mysql-dsn: &mysql-dsn "root:${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}@tcp(mysql:3306)/workbench?parseTime=true&charset=utf8mb4"
+
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: workbench
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.19.2
+    platform: linux/amd64
+    volumes:
+      - qdrant-data:/qdrant/storage
+    restart: unless-stopped
+
+  temporal:
+    image: temporalio/auto-setup:1.29.2
+    platform: linux/amd64
+    environment:
+      DB: mysql8
+      DB_PORT: "3306"
+      MYSQL_SEEDS: mysql
+      MYSQL_USER: root
+      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      DYNAMIC_CONFIG_FILE_PATH: /etc/temporal/config/dynamicconfig.yaml
+    volumes:
+      - ./temporal/dynamicconfig.yaml:/etc/temporal/config/dynamicconfig.yaml:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      # auto-setup 将服务绑定在容器 eth0 IP 上（非 loopback），用服务名自解析可达。
+      test: ["CMD", "tctl", "--address", "temporal:7233", "workflow", "list"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  temporal-ui:
+    image: temporalio/ui:2.53.3
+    platform: linux/amd64
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    ports:
+      - "8081:8080"
+    depends_on:
+      temporal:
+        condition: service_healthy
+    restart: unless-stopped
+
+  migrate:
+    <<: *workbench-image
+    entrypoint: ["/app/workbench-migrate"]
+    environment:
+      MYSQL_DSN: *mysql-dsn
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-workbench}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    restart: "on-failure:5"
+    # 迁移与向量集合引导是一次性任务：依赖 MySQL 健康后执行，短暂重试覆盖 Qdrant 就绪窗口。
+
+  api:
+    <<: *workbench-image
+    environment:
+      MYSQL_DSN: *mysql-dsn
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-workbench}
+      TEMPORAL_ADDRESS: temporal:7233
+      PORT: "8080"
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ports:
+      - "8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      temporal:
+        condition: service_healthy
+      worker:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  worker:
+    <<: *workbench-image
+    entrypoint: ["/app/workbench-worker"]
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    depends_on:
+      temporal:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    <<: *workbench-image
+    entrypoint: ["/app/workbench-web"]
+    environment:
+      UPSTREAM: http://api:8080
+      DIST_DIR: /app/web
+      PORT: "8090"
+    ports:
+      - "8090:8090"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  qdrant-data:

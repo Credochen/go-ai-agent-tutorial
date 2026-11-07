@@ -162,6 +162,49 @@ func (s *Store) ListChunks(ctx context.Context, tenantID, subject string, limit 
 	return chunks, nil
 }
 
+// EnsureCollection creates the vector collection with the given dimension if
+// it does not exist yet. It is idempotent and tolerates a concurrent create
+// by another instance (409 followed by a confirming lookup).
+func (s *Store) EnsureCollection(ctx context.Context, dimension int) error {
+	if dimension <= 0 {
+		return errors.New("qdrant: invalid vector dimension")
+	}
+	if err := s.collectionExists(ctx); err == nil {
+		return nil
+	} else if !errors.Is(err, errCollectionMissing) {
+		return err
+	}
+	if err := s.do(ctx, http.MethodPut, "", map[string]any{
+		"vectors": map[string]any{"size": dimension, "distance": "Cosine"},
+	}, nil); err == nil {
+		return nil
+	}
+	// The PUT may have raced another deploy; succeed when the collection now exists.
+	return s.collectionExists(ctx)
+}
+
+func (s *Store) collectionExists(ctx context.Context) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+"/collections/"+url.PathEscape(s.collection), nil)
+	if err != nil {
+		return errors.New("qdrant: create request failed")
+	}
+	response, err := s.client.Do(request)
+	if err != nil {
+		return errors.New("qdrant: request failed")
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	if response.StatusCode == http.StatusOK || response.StatusCode == http.StatusNotFound {
+		if response.StatusCode == http.StatusNotFound {
+			return errCollectionMissing
+		}
+		return nil
+	}
+	return errors.New("qdrant: upstream error")
+}
+
+var errCollectionMissing = errors.New("qdrant: collection missing")
+
 func (s *Store) DeleteDocument(ctx context.Context, tenantID, documentID, version string) error {
 	if tenantID == "" || documentID == "" || version == "" {
 		return errors.New("qdrant: tenant, document and version are required")

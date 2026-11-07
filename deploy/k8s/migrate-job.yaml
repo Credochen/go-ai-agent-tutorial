@@ -1,0 +1,52 @@
+# 部署引导 Job：MySQL 迁移 + Qdrant 集合创建（幂等，可安全重复执行）。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: workbench-migrate
+  namespace: workbench
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      labels:
+        app: migrate
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: go-ai-agent/workbench:latest
+          command: ["/app/workbench-migrate"]
+          env:
+            - name: MYSQL_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: workbench-secrets
+                  key: MYSQL_DSN
+            - name: QDRANT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: workbench-secrets
+                  key: QDRANT_URL
+            - name: QDRANT_COLLECTION
+              valueFrom:
+                secretKeyRef:
+                  name: workbench-secrets
+                  key: QDRANT_COLLECTION
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

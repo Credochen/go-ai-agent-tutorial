@@ -258,6 +258,93 @@ func TestQdrantHonorsHTTPTimeout(t *testing.T) {
 	}
 }
 
+func TestQdrantEnsureCollection(t *testing.T) {
+	var gets, puts atomic.Int32
+	created := atomic.Bool{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/collections/knowledge":
+			gets.Add(1)
+			if created.Load() {
+				_, _ = w.Write([]byte(`{"result":{"exists":true}}`))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"status":{"error":"Not found"}}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/collections/knowledge":
+			puts.Add(1)
+			if created.Load() {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"status":{"error":"already exists"}}`))
+				return
+			}
+			var body struct {
+				Vectors struct {
+					Size     int    `json:"size"`
+					Distance string `json:"distance"`
+				} `json:"vectors"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Vectors.Size != 64 || body.Vectors.Distance != "Cosine" {
+				t.Fatalf("create body = %+v", body.Vectors)
+			}
+			created.Store(true)
+			_, _ = w.Write([]byte(`{"result":true,"status":"ok"}`))
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	client, err := qdrant.New(qdrant.Config{BaseURL: server.URL, Collection: "knowledge", HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.EnsureCollection(context.Background(), 64); err != nil || gets.Load() != 1 || puts.Load() != 1 {
+		t.Fatalf("create = %v gets=%d puts=%d", err, gets.Load(), puts.Load())
+	}
+	if err := client.EnsureCollection(context.Background(), 64); err != nil || gets.Load() != 2 || puts.Load() != 1 {
+		t.Fatalf("idempotent ensure = %v gets=%d puts=%d", err, gets.Load(), puts.Load())
+	}
+	if err := client.EnsureCollection(context.Background(), 0); err == nil {
+		t.Fatal("invalid dimension accepted")
+	}
+}
+
+func TestQdrantEnsureCollectionToleratesCreateRace(t *testing.T) {
+	var gets, puts atomic.Int32
+	exists := atomic.Bool{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			gets.Add(1)
+			if exists.Load() {
+				_, _ = w.Write([]byte(`{"result":{"exists":true}}`))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		case http.MethodPut:
+			puts.Add(1)
+			exists.Store(true)
+			// 另一个实例抢先创建：冲突但集合最终存在。
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"status":{"error":"already exists"}}`))
+		}
+	}))
+	defer server.Close()
+	client, err := qdrant.New(qdrant.Config{BaseURL: server.URL, Collection: "knowledge", HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.EnsureCollection(context.Background(), 64); err != nil {
+		t.Fatalf("race tolerated = %v", err)
+	}
+	if gets.Load() != 2 {
+		t.Fatalf("confirming GET missing: %d", gets.Load())
+	}
+}
+
 func mustJSON(t *testing.T, value any) []byte {
 	t.Helper()
 	encoded, err := json.Marshal(value)

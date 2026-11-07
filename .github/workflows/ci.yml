@@ -33,3 +33,23 @@ jobs:
         run: go run ./cmd/s07-production -eval
       - name: Integration baseline
         run: go test -tags=integration ./test/integration/...
+      # test/deploy_test.go（上面 Test 步骤已包含）静态校验 Compose/K8s 结构。
+      # 实际 Compose 全栈 / 真实 MySQL/Qdrant/Temporal E2E 由维护者显式执行：
+      #   make compose-up && curl http://127.0.0.1:8090/healthz
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        run: npm --prefix web ci --no-fund --no-audit
+      - name: Test
+        run: npm --prefix web test
+      - name: Build
+        run: npm --prefix web run build

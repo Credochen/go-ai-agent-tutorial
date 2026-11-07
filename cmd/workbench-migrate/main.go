@@ -5,9 +5,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	mysqlstore "go-ai-agent/internal/store/mysql"
+	"go-ai-agent/internal/store/qdrant"
 )
 
 func main() {
@@ -37,5 +39,33 @@ func run(args []string) error {
 	if *rollback {
 		return mysqlstore.Rollback(ctx, repository.DB())
 	}
-	return mysqlstore.Migrate(ctx, repository.DB())
+	if err := mysqlstore.Migrate(ctx, repository.DB()); err != nil {
+		return err
+	}
+	if baseURL := os.Getenv("QDRANT_URL"); baseURL != "" {
+		collection := getenv("QDRANT_COLLECTION", "workbench")
+		dimension := 64
+		if raw := os.Getenv("QDRANT_DIMENSION"); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed <= 0 {
+				return fmt.Errorf("invalid QDRANT_DIMENSION %q", raw)
+			}
+			dimension = parsed
+		}
+		vectors, err := qdrant.New(qdrant.Config{BaseURL: baseURL, Collection: collection, Internal: true})
+		if err != nil {
+			return err
+		}
+		if err := vectors.EnsureCollection(ctx, dimension); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func getenv(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }

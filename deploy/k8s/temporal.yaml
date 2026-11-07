@@ -1,0 +1,88 @@
+# 演示用单副本 Temporal（auto-setup 自动建库并启动全部服务）。
+# 生产环境请使用 Temporal Cloud 或运维良好的多副本集群（含独立历史/可见性存储）。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: temporal
+  namespace: workbench
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: temporal
+  template:
+    metadata:
+      labels:
+        app: temporal
+    spec:
+      securityContext:
+        # auto-setup 需要 root 执行初始化脚本；生产建议换用非 root 的Temporal 发行镜像。
+        runAsNonRoot: false
+      containers:
+        - name: temporal
+          image: temporalio/auto-setup:1.29.2
+          env:
+            - name: DB
+              value: mysql8
+            - name: DB_PORT
+              value: "3306"
+            - name: MYSQL_SEEDS
+              value: mysql
+            - name: MYSQL_USER
+              value: root
+            - name: MYSQL_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: workbench-secrets
+                  key: MYSQL_ROOT_PASSWORD
+            - name: DYNAMIC_CONFIG_FILE_PATH
+              value: /etc/temporal/config/dynamicconfig.yaml
+          readinessProbe:
+            exec:
+              # auto-setup 将服务绑定在容器 eth0 IP 上（非 loopback）。
+              command: ["tctl", "--address", "temporal:7233", "workflow", "list"]
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          livenessProbe:
+            exec:
+              command: ["tctl", "--address", "temporal:7233", "workflow", "list"]
+            initialDelaySeconds: 90
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: dynamic-config
+              mountPath: /etc/temporal/config
+              readOnly: true
+      volumes:
+        - name: dynamic-config
+          configMap:
+            name: temporal-dynamic-config
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-dynamic-config
+  namespace: workbench
+data:
+  dynamicconfig.yaml: |
+    limit.maxIDLength:
+      - value: 255
+        constraints: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: temporal
+  namespace: workbench
+spec:
+  selector:
+    app: temporal
+  ports:
+    - port: 7233
+      targetPort: 7233
