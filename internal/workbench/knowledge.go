@@ -29,6 +29,14 @@ func NewKnowledgeService(chunks ChunkStore, embedder llm.Embedder, model llm.Cha
 	return &KnowledgeService{chunks: chunks, embedder: embedder, answerer: rag.NewAnswerer(model)}
 }
 
+func (s *KnowledgeService) Ingest(ctx context.Context, documents []rag.Document) error {
+	chunks, err := rag.Ingest(ctx, s.embedder, documents)
+	if err != nil {
+		return err
+	}
+	return s.chunks.UpsertChunks(ctx, chunks)
+}
+
 func (s *KnowledgeService) Ask(ctx context.Context, query string, topK int) (rag.Answer, error) {
 	actor, ok := identity.FromContext(ctx)
 	if !ok {

@@ -28,28 +28,39 @@ type ChangeClient interface {
 }
 
 type ServiceConfig struct {
-	Repository   store.Repository
-	Knowledge    KnowledgeEngine
-	Diagnostics  DiagnosticsEngine
-	Changes      ChangeClient
-	ResolveActor func(context.Context, string, string) (identity.Identity, error)
+	Repository    store.Repository
+	Knowledge     KnowledgeEngine
+	Diagnostics   DiagnosticsEngine
+	Changes       ChangeClient
+	ResolveActor  func(context.Context, string, string) (identity.Identity, error)
+	PollInterval  time.Duration
+	ChangeTimeout time.Duration
 }
 
 type Service struct {
-	Repository   store.Repository
-	Knowledge    KnowledgeEngine
-	Diagnostics  DiagnosticsEngine
-	Changes      ChangeClient
-	ResolveActor func(context.Context, string, string) (identity.Identity, error)
+	Repository    store.Repository
+	Knowledge     KnowledgeEngine
+	Diagnostics   DiagnosticsEngine
+	Changes       ChangeClient
+	ResolveActor  func(context.Context, string, string) (identity.Identity, error)
+	PollInterval  time.Duration
+	ChangeTimeout time.Duration
 }
 
 func NewService(config ServiceConfig) (*Service, error) {
 	if config.Repository == nil || config.Changes == nil {
 		return nil, store.ErrInvalid
 	}
+	if config.PollInterval <= 0 {
+		config.PollInterval = 50 * time.Millisecond
+	}
+	if config.ChangeTimeout <= 0 {
+		config.ChangeTimeout = 30 * time.Second
+	}
 	return &Service{
 		Repository: config.Repository, Knowledge: config.Knowledge, Diagnostics: config.Diagnostics,
 		Changes: config.Changes, ResolveActor: config.ResolveActor,
+		PollInterval: config.PollInterval, ChangeTimeout: config.ChangeTimeout,
 	}, nil
 }
 
@@ -206,7 +217,7 @@ func (s *Service) DecideApproval(ctx context.Context, actor identity.Identity, a
 	if err := s.Changes.Signal(ctx, approval.RunID, decision); err != nil {
 		return approval, err
 	}
-	if err := s.syncChange(ctx, run); err != nil {
+	if err := s.waitChange(ctx, run); err != nil {
 		return approval, err
 	}
 	return approval, nil
@@ -216,12 +227,19 @@ func (s *Service) Recover(ctx context.Context) error {
 	if s.ResolveActor == nil {
 		return errors.New("workbench: actor resolver unavailable")
 	}
-	runs, err := s.Repository.ListActive(ctx, 100)
-	if err != nil {
-		return err
+	pending := make([]store.Run, 0)
+	for offset := 0; ; offset += 100 {
+		runs, err := s.Repository.ListActive(ctx, offset, 100)
+		if err != nil {
+			return err
+		}
+		pending = append(pending, runs...)
+		if len(runs) < 100 {
+			break
+		}
 	}
 	var firstErr error
-	for _, run := range runs {
+	for _, run := range pending {
 		actor, err := s.ResolveActor(ctx, run.TenantID, run.UserID)
 		if err == nil {
 			if run.Kind == store.KindSimulatedChange {
@@ -296,6 +314,31 @@ func (s *Service) syncChange(ctx context.Context, run store.Run) error {
 	return err
 }
 
+func (s *Service) waitChange(ctx context.Context, run store.Run) error {
+	ctx, cancel := context.WithTimeout(ctx, s.ChangeTimeout)
+	defer cancel()
+	ticker := time.NewTicker(s.PollInterval)
+	defer ticker.Stop()
+	for {
+		if err := s.syncChange(ctx, run); err != nil {
+			return err
+		}
+		current, err := s.Repository.GetRun(ctx, run.TenantID, run.ID)
+		if err != nil {
+			return err
+		}
+		if terminal(current.Status) {
+			return nil
+		}
+		run = current
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
 func (s *Service) failRun(ctx context.Context, run *store.Run, cause error) error {
 	run.Status = store.StatusFailed
 	run.FailureKind = stableFailure(cause)
@@ -317,8 +360,19 @@ func diagnosisOutput(result agent.Result) ([]byte, []store.Step, store.Usage) {
 	steps := make([]store.Step, 0)
 	for _, step := range result.Steps {
 		for _, tool := range step.ToolResults {
-			traces = append(traces, trace{Tool: tool.Name, Simulated: true, Evidence: tool.Output})
-			steps = append(steps, store.Step{ID: fmt.Sprintf("tool-%d-%s", step.Number, tool.Name), Kind: "tool", Status: "succeeded", Evidence: tool.Output})
+			var payload struct {
+				Simulated bool `json:"simulated"`
+				Error     *struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			_ = json.Unmarshal(tool.Output, &payload)
+			status, errorKind := "succeeded", ""
+			if payload.Error != nil && payload.Error.Code != "" {
+				status, errorKind = "failed", payload.Error.Code
+			}
+			traces = append(traces, trace{Tool: tool.Name, Simulated: payload.Simulated, Evidence: tool.Output})
+			steps = append(steps, store.Step{ID: fmt.Sprintf("tool-%d-%s", step.Number, tool.Name), Kind: "tool", Status: status, Evidence: tool.Output, ErrorKind: errorKind})
 		}
 	}
 	output, _ := json.Marshal(map[string]any{"answer": result.Answer, "simulated": true, "tool_traces": traces})

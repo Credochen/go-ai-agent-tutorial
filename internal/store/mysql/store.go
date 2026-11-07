@@ -172,12 +172,15 @@ func (s *Store) GetRun(ctx context.Context, tenantID, runID string) (store.Run, 
 	return run, nil
 }
 
-func (s *Store) ListActive(ctx context.Context, limit int) ([]store.Run, error) {
+func (s *Store) ListActive(ctx context.Context, offset, limit int) ([]store.Run, error) {
+	if offset < 0 {
+		return nil, store.ErrInvalid
+	}
 	if limit <= 0 || limit > 1000 {
 		limit = 100
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT tenant_id, run_id FROM agent_runs
-		WHERE status IN ('queued', 'running', 'waiting_approval') ORDER BY created_at, run_id LIMIT ?`, limit)
+		WHERE status IN ('queued', 'running', 'waiting_approval') ORDER BY created_at, run_id LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("mysql: list active runs: %w", err)
 	}

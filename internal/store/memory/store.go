@@ -93,7 +93,10 @@ func (s *Store) GetRun(_ context.Context, tenantID, runID string) (store.Run, er
 	return cloneRun(run), nil
 }
 
-func (s *Store) ListActive(_ context.Context, limit int) ([]store.Run, error) {
+func (s *Store) ListActive(_ context.Context, offset, limit int) ([]store.Run, error) {
+	if offset < 0 {
+		return nil, store.ErrInvalid
+	}
 	if limit <= 0 || limit > 1000 {
 		limit = 100
 	}
@@ -111,6 +114,10 @@ func (s *Store) ListActive(_ context.Context, limit int) ([]store.Run, error) {
 		}
 		return runs[i].CreatedAt.Before(runs[j].CreatedAt)
 	})
+	if offset >= len(runs) {
+		return []store.Run{}, nil
+	}
+	runs = runs[offset:]
 	if len(runs) > limit {
 		runs = runs[:limit]
 	}

@@ -267,7 +267,7 @@ func TestListActiveReturnsOnlyRecoverableRuns(t *testing.T) {
 	if _, err := repository.CreateRun(ctx, &change, nil); err != nil {
 		t.Fatal(err)
 	}
-	runs, err := repository.ListActive(ctx, 10)
+	runs, err := repository.ListActive(ctx, 0, 10)
 	if err != nil || len(runs) != 2 {
 		t.Fatalf("ListActive = %+v, %v", runs, err)
 	}
