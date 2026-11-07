@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 
@@ -30,8 +31,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	address := os.Getenv("TEMPORAL_ADDRESS")
+	if address == "" {
+		return errors.New("TEMPORAL_ADDRESS is required")
+	}
 	temporalClient, err := client.Dial(client.Options{
-		HostPort:     getenv("TEMPORAL_ADDRESS", "127.0.0.1:7233"),
+		HostPort:     address,
 		Interceptors: []interceptor.ClientInterceptor{tracingInterceptor},
 	})
 	if err != nil {
@@ -43,11 +48,4 @@ func run() error {
 	instance.RegisterActivity(&workflow.Activities{Simulator: workflow.NewChangeSimulator()})
 	log.Printf("worker listening on task queue %s", workflow.TaskQueue)
 	return instance.Run(worker.InterruptCh())
-}
-
-func getenv(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return fallback
 }

@@ -1,7 +1,9 @@
 package workbench_test
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -45,6 +47,89 @@ func TestRunsAPIIdentityValidationAndResult(t *testing.T) {
 	if response.Code != http.StatusNotFound {
 		t.Fatalf("cross-tenant read = %d", response.Code)
 	}
+	request = httptest.NewRequest(http.MethodGet, "/api/runs/"+created.ID+"/events", nil)
+	request.Header.Set("X-API-Key", "other-key")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant events = %d", response.Code)
+	}
+}
+
+func TestCreateRunIdempotencyKeyReplaysExistingRun(t *testing.T) {
+	handler, repository, _ := newTestHTTPHandler(t)
+	body := `{"kind":"knowledge_qa","input":{"query":"cpu"}}`
+	response, first := postRun(t, handler, body, "requester-key", "idem-1")
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("first create = %d %s", response.Code, response.Body.String())
+	}
+	response, second := postRun(t, handler, body, "requester-key", "idem-1")
+	if response.Code != http.StatusAccepted || second.ID != first.ID {
+		t.Fatalf("idempotent replay = %d %s (%q vs %q)", response.Code, response.Body.String(), first.ID, second.ID)
+	}
+	if second.Status != store.StatusSucceeded {
+		t.Fatalf("replayed status = %s", second.Status)
+	}
+	response, _ = postRun(t, handler, `{"kind":"knowledge_qa","input":{"query":"disk"}}`, "requester-key", "idem-1")
+	if response.Code != http.StatusConflict {
+		t.Fatalf("conflicting replay = %d %s", response.Code, response.Body.String())
+	}
+	events, err := repository.ListEvents(context.Background(), "tenant-a", first.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 3 {
+		t.Fatalf("replay duplicated events: %d", len(events))
+	}
+}
+
+func TestSSEHeartbeatAndClientDisconnect(t *testing.T) {
+	handler, _, _ := newTestHTTPHandler(t)
+	created := createAPIRun(t, handler, "simulated_change", `{"resource_id":"pod/api","action":"restart-pod","expected_version":1}`, "requester-key")
+	completed := make(chan struct{})
+	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(completed)
+		handler.ServeHTTP(w, r)
+	})
+	server := httptest.NewServer(wrapped)
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/runs/"+created.ID+"/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("X-API-Key", "requester-key")
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	heartbeat := make(chan bool, 1)
+	go func() {
+		scanner := bufio.NewScanner(response.Body)
+		for scanner.Scan() {
+			if strings.TrimSpace(scanner.Text()) == ": ping" {
+				heartbeat <- true
+				return
+			}
+		}
+		heartbeat <- false
+	}()
+	select {
+	case ok := <-heartbeat:
+		if !ok {
+			t.Fatal("SSE stream ended without heartbeat")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no SSE heartbeat received")
+	}
+	cancel()
+	select {
+	case <-completed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SSE handler did not stop after client disconnect")
+	}
 }
 
 func TestApprovalAPIRequiresApproverAndVersion(t *testing.T) {
@@ -53,7 +138,11 @@ func TestApprovalAPIRequiresApproverAndVersion(t *testing.T) {
 	if created.ApprovalID == "" || created.Status != store.StatusWaitingApproval {
 		t.Fatalf("change created = %+v", created)
 	}
-	response := decideAPI(t, handler, created.ApprovalID, "requester-key", `{"approved":true,"expected_version":1}`)
+	response := decideAPI(t, handler, created.ApprovalID, "other-key", `{"approved":true,"expected_version":1}`)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant approval = %d", response.Code)
+	}
+	response = decideAPI(t, handler, created.ApprovalID, "requester-key", `{"approved":true,"expected_version":1}`)
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("requester approval = %d", response.Code)
 	}
@@ -108,19 +197,27 @@ type apiRun struct {
 func createAPIRun(t *testing.T, handler http.Handler, kind, input, key string) apiRun {
 	t.Helper()
 	body := `{"kind":` + strconv.Quote(kind) + `,"input":` + input + `}`
-	request := httptest.NewRequest(http.MethodPost, "/api/runs", strings.NewReader(body))
-	request.Header.Set("X-API-Key", key)
-	request.Header.Set("Idempotency-Key", "api-"+key+"-"+kind)
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
+	response, run := postRun(t, handler, body, key, "api-"+key+"-"+kind)
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("create run = %d %s", response.Code, response.Body.String())
 	}
-	var run apiRun
-	if err := json.Unmarshal(response.Body.Bytes(), &run); err != nil {
-		t.Fatal(err)
-	}
 	return run
+}
+
+func postRun(t *testing.T, handler http.Handler, body, key, idempotencyKey string) (*httptest.ResponseRecorder, apiRun) {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, "/api/runs", strings.NewReader(body))
+	request.Header.Set("X-API-Key", key)
+	request.Header.Set("Idempotency-Key", idempotencyKey)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	var run apiRun
+	if response.Code == http.StatusAccepted {
+		if err := json.Unmarshal(response.Body.Bytes(), &run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return response, run
 }
 
 func decideAPI(t *testing.T, handler http.Handler, approvalID, key, body string) *httptest.ResponseRecorder {
@@ -153,7 +250,10 @@ func newTestHTTPHandler(t *testing.T) (http.Handler, *memory.Store, *workbench.S
 		"approver-key":  {Subject: "senior-oncall", TenantID: "tenant-a", Permissions: map[string]bool{"change:approve": true}},
 		"other-key":     {Subject: "bob", TenantID: "tenant-b", Permissions: map[string]bool{"knowledge:query": true}},
 	}
-	handler, err := workbench.NewHTTPHandler(workbench.HTTPConfig{Service: service, Registry: registry, APIKeys: keys})
+	handler, err := workbench.NewHTTPHandler(workbench.HTTPConfig{
+		Service: service, Registry: registry, APIKeys: keys,
+		HeartbeatInterval: 20 * time.Millisecond,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -79,14 +79,14 @@ func build() (http.Handler, func() error, error) {
 		repository = mysqlRepository
 		chunks = memory.New()
 		cleanup = mysqlRepository.Close
-		if qdrantURL := os.Getenv("QDRANT_URL"); qdrantURL != "" {
-			vectorStore, err := qdrant.New(qdrant.Config{BaseURL: qdrantURL, Collection: getenv("QDRANT_COLLECTION", "workbench"), Internal: true})
-			if err != nil {
-				_ = cleanup()
-				return nil, nil, err
-			}
-			chunks = vectorStore
+	}
+	if qdrantURL := os.Getenv("QDRANT_URL"); qdrantURL != "" {
+		vectorStore, err := qdrant.New(qdrant.Config{BaseURL: qdrantURL, Collection: getenv("QDRANT_COLLECTION", "workbench"), Internal: true})
+		if err != nil {
+			_ = cleanup()
+			return nil, nil, err
 		}
+		chunks = vectorStore
 	}
 	var changes workbench.ChangeClient = workbench.NewOfflineChanges()
 	var temporalClient client.Client

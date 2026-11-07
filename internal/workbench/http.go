@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,12 +17,13 @@ import (
 )
 
 type HTTPConfig struct {
-	Service       *Service
-	Registry      *tools.Registry
-	APIKeys       map[string]identity.Identity
-	Async         bool
-	PollInterval  time.Duration
-	StreamTimeout time.Duration
+	Service           *Service
+	Registry          *tools.Registry
+	APIKeys           map[string]identity.Identity
+	Async             bool
+	PollInterval      time.Duration
+	StreamTimeout     time.Duration
+	HeartbeatInterval time.Duration
 }
 
 func NewHTTPHandler(config HTTPConfig) (http.Handler, error) {
@@ -36,6 +35,9 @@ func NewHTTPHandler(config HTTPConfig) (http.Handler, error) {
 	}
 	if config.StreamTimeout <= 0 {
 		config.StreamTimeout = 5 * time.Minute
+	}
+	if config.HeartbeatInterval <= 0 {
+		config.HeartbeatInterval = 15 * time.Second
 	}
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
@@ -87,7 +89,12 @@ func (a *httpAPI) createRun(c *gin.Context) {
 			}()
 		} else {
 			_ = a.config.Service.ExecuteRun(c.Request.Context(), actor, run.ID)
-			run, _ = a.config.Service.Repository.GetRun(c.Request.Context(), actor.TenantID, run.ID)
+			updated, err := a.config.Service.Repository.GetRun(c.Request.Context(), actor.TenantID, run.ID)
+			if err != nil {
+				writeAPIError(c, err)
+				return
+			}
+			run = updated
 		}
 	}
 	response := gin.H{"run_id": run.ID, "status": run.Status}
@@ -105,57 +112,6 @@ func (a *httpAPI) getRun(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, run)
-}
-
-func (a *httpAPI) events(c *gin.Context) {
-	actor, _ := identity.FromContext(c.Request.Context())
-	runID := c.Param("id")
-	run, err := a.config.Service.GetRun(c.Request.Context(), actor, runID)
-	if err != nil {
-		writeAPIError(c, err)
-		return
-	}
-	after, err := eventCursor(c)
-	if err != nil {
-		writeAPIError(c, store.ErrInvalid)
-		return
-	}
-	controller := http.NewResponseController(c.Writer)
-	_ = controller.SetWriteDeadline(time.Now().Add(a.config.StreamTimeout))
-	defer func() { _ = controller.SetWriteDeadline(time.Time{}) }()
-	c.Writer.Header().Set("Content-Type", "text/event-stream")
-	c.Writer.Header().Set("Cache-Control", "no-cache")
-	c.Writer.WriteHeader(http.StatusOK)
-	c.Writer.Flush()
-	for {
-		events, err := a.config.Service.Repository.ListEvents(c.Request.Context(), actor.TenantID, runID, after, 100)
-		if err != nil {
-			return
-		}
-		for _, event := range events {
-			data := event.Data
-			if len(data) == 0 {
-				data = json.RawMessage("null")
-			}
-			if _, err := fmt.Fprintf(c.Writer, "id: %d\nevent: %s\ndata: %s\n\n", event.Sequence, event.Type, data); err != nil {
-				return
-			}
-			after = event.Sequence
-		}
-		c.Writer.Flush()
-		if terminal(run.Status) && len(events) < 100 {
-			return
-		}
-		select {
-		case <-c.Request.Context().Done():
-			return
-		case <-time.After(a.config.PollInterval):
-		}
-		run, err = a.config.Service.GetRun(c.Request.Context(), actor, runID)
-		if err != nil {
-			return
-		}
-	}
 }
 
 func (a *httpAPI) decideApproval(c *gin.Context) {
@@ -205,21 +161,6 @@ func decodeRequest(c *gin.Context, output any) error {
 		return store.ErrInvalid
 	}
 	return nil
-}
-
-func eventCursor(c *gin.Context) (int64, error) {
-	value := c.GetHeader("Last-Event-ID")
-	if value == "" {
-		value = c.Query("after")
-	}
-	if value == "" {
-		return 0, nil
-	}
-	cursor, err := strconv.ParseInt(value, 10, 64)
-	if err != nil || cursor < 0 {
-		return 0, store.ErrInvalid
-	}
-	return cursor, nil
 }
 
 func writeAPIError(c *gin.Context, err error) {
