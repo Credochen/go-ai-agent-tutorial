@@ -18,16 +18,20 @@ func TestGetRunIsTenantScopedAndLoadsSteps(t *testing.T) {
 	db, mock := newMockDB(t)
 	repository := mysqlstore.New(db)
 	now := time.Now().UTC()
+	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT .* FROM agent_runs WHERE tenant_id = \\? AND run_id = \\?").
 		WithArgs("tenant-a", "run-1").WillReturnRows(runRows(now).AddRow("run-1", "tenant-a", "alice", "knowledge_qa", "queued", "key-1", `{"query":"cpu"}`, nil, 0, 0, 0, 0, "", 1, now, now, nil, nil))
 	mock.ExpectQuery("SELECT .* FROM agent_steps WHERE tenant_id = \\? AND run_id = \\? ORDER BY step_id").
 		WithArgs("tenant-a", "run-1").WillReturnRows(sqlmock.NewRows([]string{"step_id", "kind", "status", "input_ref", "output_ref", "evidence_json", "latency_ms", "prompt_tokens", "completion_tokens", "total_tokens", "cost", "error_kind"}).AddRow("step-1", "retrieve", "succeeded", "", "", `{"source":"mock"}`, 12, 1, 2, 3, 0.1, ""))
+	mock.ExpectCommit()
 	run, err := repository.GetRun(context.Background(), "tenant-a", "run-1")
 	if err != nil || run.ID != "run-1" || len(run.Steps) != 1 || run.Steps[0].Usage.TotalTokens != 3 {
 		t.Fatalf("GetRun = %+v, %v", run, err)
 	}
+	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT .* FROM agent_runs WHERE tenant_id = \\? AND run_id = \\?").
 		WithArgs("tenant-b", "run-1").WillReturnError(sql.ErrNoRows)
+	mock.ExpectRollback()
 	if _, err := repository.GetRun(context.Background(), "tenant-b", "run-1"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("cross-tenant GetRun = %v", err)
 	}
@@ -63,10 +67,12 @@ func TestCreateRunRollsBackBeforeIdempotentRead(t *testing.T) {
 	mock.ExpectRollback()
 	mock.ExpectQuery("SELECT run_id FROM agent_runs WHERE tenant_id = \\? AND idempotency_key = \\?").
 		WithArgs("tenant-a", "key-1").WillReturnRows(sqlmock.NewRows([]string{"run_id"}).AddRow("run-1"))
+	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT .* FROM agent_runs WHERE tenant_id = \\? AND run_id = \\?").
 		WithArgs("tenant-a", "run-1").WillReturnRows(runRows(now).AddRow("run-1", "tenant-a", "alice", "knowledge_qa", "queued", "key-1", `{"query":"cpu"}`, nil, 0, 0, 0, 0, "", 1, now, now, nil, nil))
 	mock.ExpectQuery("SELECT .* FROM agent_steps WHERE tenant_id = \\? AND run_id = \\? ORDER BY step_id").
 		WithArgs("tenant-a", "run-1").WillReturnRows(sqlmock.NewRows([]string{"step_id", "kind", "status", "input_ref", "output_ref", "evidence_json", "latency_ms", "prompt_tokens", "completion_tokens", "total_tokens", "cost", "error_kind"}))
+	mock.ExpectCommit()
 	created, err := repository.CreateRun(context.Background(), &run, nil)
 	if err != nil || created || run.ID != "run-1" {
 		t.Fatalf("idempotent create run=%+v created=%v err=%v", run, created, err)

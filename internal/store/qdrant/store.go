@@ -21,18 +21,20 @@ import (
 )
 
 type Config struct {
-	BaseURL    string
-	Collection string
-	HTTPClient *http.Client
-	Internal   bool
-	MaxChunks  int
+	BaseURL          string
+	Collection       string
+	HTTPClient       *http.Client
+	Internal         bool
+	MaxChunks        int
+	MaxResponseBytes int64
 }
 
 type Store struct {
-	baseURL    string
-	collection string
-	client     *http.Client
-	maxChunks  int
+	baseURL          string
+	collection       string
+	client           *http.Client
+	maxChunks        int
+	maxResponseBytes int64
 }
 
 func New(config Config) (*Store, error) {
@@ -57,9 +59,12 @@ func New(config Config) (*Store, error) {
 	if config.MaxChunks <= 0 || config.MaxChunks > 10000 {
 		config.MaxChunks = 1000
 	}
+	if config.MaxResponseBytes <= 0 || config.MaxResponseBytes > 64<<20 {
+		config.MaxResponseBytes = 8 << 20
+	}
 	return &Store{
 		baseURL: strings.TrimRight(config.BaseURL, "/"), collection: config.Collection,
-		client: config.HTTPClient, maxChunks: config.MaxChunks,
+		client: config.HTTPClient, maxChunks: config.MaxChunks, maxResponseBytes: config.MaxResponseBytes,
 	}, nil
 }
 
@@ -122,7 +127,7 @@ func (s *Store) ListChunks(ctx context.Context, tenantID, subject string, limit 
 	chunks := make([]rag.Chunk, 0, limit)
 	var offset json.RawMessage
 	for len(chunks) < limit {
-		pageLimit := min(256, limit-len(chunks))
+		pageLimit := min(64, limit-len(chunks))
 		request := map[string]any{
 			"filter": tenantFilter(tenantID), "limit": pageLimit,
 			"with_payload": true, "with_vector": true,
@@ -189,19 +194,42 @@ func (s *Store) do(ctx context.Context, method, suffix string, input, output any
 		return errors.New("qdrant: request failed")
 	}
 	defer response.Body.Close()
+	limit := s.maxResponseBytes
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+		limit = 4096
+	}
+	data, err := readResponse(response.Body, limit)
+	if err != nil {
+		return err
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return errors.New("qdrant: upstream error")
 	}
 	if output == nil {
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 		return nil
 	}
-	decoder := json.NewDecoder(io.LimitReader(response.Body, 1<<20))
-	if err := decoder.Decode(output); err != nil {
+	if err := json.Unmarshal(data, output); err != nil {
 		return errors.New("qdrant: invalid upstream response")
 	}
 	return nil
+}
+
+func readResponse(body io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return nil, fmt.Errorf("qdrant: response failed: %w", context.Canceled)
+		}
+		var netErr net.Error
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+			return nil, fmt.Errorf("qdrant: response failed: %w", context.DeadlineExceeded)
+		}
+		return nil, errors.New("qdrant: invalid upstream response")
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("qdrant: response too large")
+	}
+	return data, nil
 }
 
 func pointID(tenantID, chunkID string) uint64 {

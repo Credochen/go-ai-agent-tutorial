@@ -132,7 +132,12 @@ func (s *Store) loadIdempotent(ctx context.Context, run *store.Run, approval *st
 }
 
 func (s *Store) GetRun(ctx context.Context, tenantID, runID string) (store.Run, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT run_id, tenant_id, user_id, kind, status, idempotency_key,
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return store.Run{}, fmt.Errorf("mysql: begin get run: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	row := tx.QueryRowContext(ctx, `SELECT run_id, tenant_id, user_id, kind, status, idempotency_key,
 		input_json, output_json, prompt_tokens, completion_tokens, total_tokens, cost, failure_kind,
 		version, created_at, updated_at, started_at, finished_at
 		FROM agent_runs WHERE tenant_id = ? AND run_id = ?`, tenantID, runID)
@@ -140,7 +145,7 @@ func (s *Store) GetRun(ctx context.Context, tenantID, runID string) (store.Run, 
 	if err != nil {
 		return store.Run{}, mapNotFound(fmt.Errorf("mysql: get run: %w", err))
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT step_id, kind, status, input_ref, output_ref, evidence_json,
+	rows, err := tx.QueryContext(ctx, `SELECT step_id, kind, status, input_ref, output_ref, evidence_json,
 		latency_ms, prompt_tokens, completion_tokens, total_tokens, cost, error_kind
 		FROM agent_steps WHERE tenant_id = ? AND run_id = ? ORDER BY step_id`, tenantID, runID)
 	if err != nil {
@@ -160,6 +165,9 @@ func (s *Store) GetRun(ctx context.Context, tenantID, runID string) (store.Run, 
 	}
 	if err := rows.Err(); err != nil {
 		return store.Run{}, fmt.Errorf("mysql: iterate steps: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return store.Run{}, fmt.Errorf("mysql: commit get run: %w", err)
 	}
 	return run, nil
 }

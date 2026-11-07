@@ -3,6 +3,8 @@ package qdrant_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -187,6 +189,55 @@ func TestQdrantTransportErrorDoesNotLeakURL(t *testing.T) {
 	_, err = client.ListChunks(context.Background(), "tenant-a", "alice", 10)
 	if err == nil || strings.Contains(err.Error(), server.URL) {
 		t.Fatalf("transport error leaked URL: %v", err)
+	}
+}
+
+func TestQdrantBodyTimeoutPreservesSentinel(t *testing.T) {
+	for _, operation := range []string{"list", "upsert"} {
+		t.Run(operation, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				w.(http.Flusher).Flush()
+				time.Sleep(100 * time.Millisecond)
+			}))
+			defer server.Close()
+			httpClient := server.Client()
+			httpClient.Timeout = 20 * time.Millisecond
+			client, err := qdrant.New(qdrant.Config{BaseURL: server.URL, Collection: "knowledge", HTTPClient: httpClient})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if operation == "list" {
+				_, err = client.ListChunks(context.Background(), "tenant-a", "alice", 10)
+			} else {
+				err = client.UpsertChunks(context.Background(), []rag.Chunk{{ChunkID: "a", TenantID: "tenant-a", Embedding: []float32{0.1}}})
+			}
+			if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), server.URL) {
+				t.Fatalf("body timeout = %v", err)
+			}
+		})
+	}
+}
+
+func TestQdrantAcceptsBoundedLargeVectorPage(t *testing.T) {
+	points := make([]map[string]any, 100)
+	for index := range points {
+		points[index] = map[string]any{
+			"id": index + 1, "vector": []float32{0.1},
+			"payload": map[string]any{"chunk_id": fmt.Sprintf("chunk-%d", index), "tenant_id": "tenant-a", "text": strings.Repeat("x", 12000)},
+		}
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"points": points, "next_page_offset": nil}})
+	}))
+	defer server.Close()
+	client, err := qdrant.New(qdrant.Config{BaseURL: server.URL, Collection: "knowledge", HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks, err := client.ListChunks(context.Background(), "tenant-a", "alice", 100)
+	if err != nil || len(chunks) != 100 {
+		t.Fatalf("large bounded page chunks=%d err=%v", len(chunks), err)
 	}
 }
 
