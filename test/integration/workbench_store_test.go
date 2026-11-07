@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"go-ai-agent/internal/rag"
 	"go-ai-agent/internal/store"
 	mysqlstore "go-ai-agent/internal/store/mysql"
+	"go-ai-agent/internal/store/qdrant"
 )
 
 func TestMySQLWorkbenchMigrationAndRepository(t *testing.T) {
@@ -85,5 +87,58 @@ func TestMySQLWorkbenchMigrationAndRepository(t *testing.T) {
 	}
 	if err := mysqlstore.Rollback(ctx, repository.DB()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestQdrantWorkbenchChunkStore(t *testing.T) {
+	baseURL := os.Getenv("QDRANT_URL")
+	if baseURL == "" {
+		t.Skip("set QDRANT_URL to a disposable Qdrant collection")
+	}
+	vectorStore, err := qdrant.New(qdrant.Config{
+		BaseURL: baseURL, Collection: "workbench_integration", Internal: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	chunks := []rag.Chunk{
+		{DocumentID: "doc-" + suffix, Version: "v1", ChunkID: "doc-" + suffix + ":v1:0000", TenantID: "tenant-a", AllowedSubjects: nil, Text: "公开 runbook", Embedding: []float32{0.1, 0.2}},
+		{DocumentID: "doc-" + suffix, Version: "v1", ChunkID: "doc-" + suffix + ":v1:0001", TenantID: "tenant-a", AllowedSubjects: []string{"alice"}, Text: "私有 runbook", Embedding: []float32{0.3, 0.4}},
+		{DocumentID: "doc-" + suffix, Version: "v1", ChunkID: "doc-" + suffix + ":v1:0002", TenantID: "tenant-b", Text: "其他租户", Embedding: []float32{0.5, 0.6}},
+	}
+	if err := vectorStore.UpsertChunks(ctx, chunks); err != nil {
+		t.Fatal(err)
+	}
+	visible, err := vectorStore.ListChunks(ctx, "tenant-a", "alice", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(visible) != 2 {
+		t.Fatalf("tenant-a visible chunks = %d, want 2", len(visible))
+	}
+	stranger, err := vectorStore.ListChunks(ctx, "tenant-a", "bob", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stranger) != 1 || stranger[0].ChunkID != chunks[0].ChunkID {
+		t.Fatalf("subject ACL leak: %+v", stranger)
+	}
+	if leaked, err := vectorStore.ListChunks(ctx, "tenant-b", "alice", 10); err != nil || len(leaked) == 0 {
+		t.Fatalf("tenant-b chunks missing: %+v, %v", leaked, err)
+	}
+	if err := vectorStore.DeleteDocument(ctx, "tenant-a", "doc-"+suffix, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	remaining, err := vectorStore.ListChunks(ctx, "tenant-a", "alice", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, chunk := range remaining {
+		if chunk.DocumentID == "doc-"+suffix {
+			t.Fatalf("deleted document still visible: %+v", chunk)
+		}
 	}
 }
