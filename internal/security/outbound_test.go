@@ -124,6 +124,20 @@ func TestInternalSecureDialAllowsOnlyExplicitPrivateService(t *testing.T) {
 	}
 }
 
+func TestInternalSecureDialStillRejectsLoopback(t *testing.T) {
+	resolver := fakeResolver{ips: []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}}
+	dialed := false
+	transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		dialed = true
+		return nil, nil
+	}}
+	policy := &outboundPolicy{scheme: "http", hostname: "localhost", allowPrivate: true}
+	secured := withSafeDial(transport, policy, resolver)
+	if _, err := secured.DialContext(context.Background(), "tcp", "localhost:6333"); !errors.Is(err, ErrOutboundDenied) || dialed {
+		t.Fatalf("internal loopback err=%v dialed=%v", err, dialed)
+	}
+}
+
 func TestSecureDialRejectsSpecialUseIPs(t *testing.T) {
 	for _, rawIP := range []string{"100.64.0.1", "198.18.0.1", "2001:db8::1", "fec0::1"} {
 		t.Run(rawIP, func(t *testing.T) {

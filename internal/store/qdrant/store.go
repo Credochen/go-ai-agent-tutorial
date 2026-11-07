@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -96,7 +97,7 @@ func (s *Store) UpsertChunks(ctx context.Context, chunks []rag.Chunk) error {
 				return errors.New("qdrant: invalid vector")
 			}
 		}
-		points = append(points, point{ID: pointID(chunk.ChunkID), Vector: chunk.Embedding, Payload: payloadFromChunk(chunk)})
+		points = append(points, point{ID: pointID(chunk.TenantID, chunk.ChunkID), Vector: chunk.Embedding, Payload: payloadFromChunk(chunk)})
 	}
 	if len(points) == 0 {
 		return nil
@@ -178,7 +179,14 @@ func (s *Store) do(ctx context.Context, method, suffix string, input, output any
 	request.Header.Set("Content-Type", "application/json")
 	response, err := s.client.Do(request)
 	if err != nil {
-		return fmt.Errorf("qdrant: request failed: %w", err)
+		if errors.Is(err, context.Canceled) {
+			return fmt.Errorf("qdrant: request failed: %w", context.Canceled)
+		}
+		var netErr net.Error
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+			return fmt.Errorf("qdrant: request failed: %w", context.DeadlineExceeded)
+		}
+		return errors.New("qdrant: request failed")
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
@@ -196,8 +204,8 @@ func (s *Store) do(ctx context.Context, method, suffix string, input, output any
 	return nil
 }
 
-func pointID(chunkID string) uint64 {
-	digest := sha256.Sum256([]byte(chunkID))
+func pointID(tenantID, chunkID string) uint64 {
+	digest := sha256.Sum256([]byte(tenantID + "\x00" + chunkID))
 	id := binary.BigEndian.Uint64(digest[:8]) & uint64(math.MaxInt64)
 	if id == 0 {
 		return 1

@@ -13,16 +13,14 @@ import (
 	"go-ai-agent/migrations"
 )
 
+// Migrate leaves the caller-owned DB open. MySQL DDL is non-transactional;
+// a partial failure can mark migrate dirty and requires reviewed manual repair, never automatic Force.
 func Migrate(ctx context.Context, db *sql.DB) error {
 	migration, err := newMigration(db)
 	if err != nil {
 		return err
 	}
-	defer migration.Close()
-	if err := migration.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("mysql: migrate failed: %w", err)
-	}
-	return db.PingContext(ctx)
+	return runMigration(ctx, db, migration, true)
 }
 
 func Rollback(ctx context.Context, db *sql.DB) error {
@@ -30,9 +28,23 @@ func Rollback(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	defer migration.Close()
-	if err := migration.Steps(-1); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("mysql: rollback failed: %w", err)
+	return runMigration(ctx, db, migration, false)
+}
+
+type migrationRunner interface {
+	Up() error
+	Steps(int) error
+}
+
+func runMigration(ctx context.Context, db *sql.DB, migration migrationRunner, up bool) error {
+	var err error
+	if up {
+		err = migration.Up()
+	} else {
+		err = migration.Steps(-1)
+	}
+	if err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		return fmt.Errorf("mysql: migration failed: %w", err)
 	}
 	return db.PingContext(ctx)
 }

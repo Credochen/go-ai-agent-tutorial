@@ -198,7 +198,7 @@ func withSafeDial(transport *http.Transport, policy *outboundPolicy, resolver ip
 				return nil, err
 			}
 		}
-		allowLoopback := policy.scheme == "http" && isLoopback(policy.hostname)
+		allowLoopback := policy.scheme == "http" && isLoopback(policy.hostname) && !policy.allowPrivate
 		var lastErr error
 		for _, candidate := range addresses {
 			ip := candidate.IP

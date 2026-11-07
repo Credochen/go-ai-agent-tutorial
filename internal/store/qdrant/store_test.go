@@ -82,6 +82,43 @@ func TestQdrantUpsertScrollAndACL(t *testing.T) {
 	}
 }
 
+func TestQdrantScrollsPagesAndCapsLimit(t *testing.T) {
+	var pages atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Offset any `json:"offset"`
+			Limit  int `json:"limit"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		page := pages.Add(1)
+		if body.Limit > 2 {
+			t.Fatalf("page limit = %d", body.Limit)
+		}
+		if page == 1 {
+			if body.Offset != nil {
+				t.Fatalf("first offset = %+v", body.Offset)
+			}
+			_, _ = w.Write([]byte(`{"result":{"points":[{"id":1,"vector":[0.1],"payload":{"chunk_id":"a","tenant_id":"tenant-a","text":"a"}}],"next_page_offset":1}}`))
+			return
+		}
+		if body.Offset != float64(1) {
+			t.Fatalf("second offset = %+v", body.Offset)
+		}
+		_, _ = w.Write([]byte(`{"result":{"points":[{"id":2,"vector":[0.2],"payload":{"chunk_id":"b","tenant_id":"tenant-a","text":"b"}}],"next_page_offset":null}}`))
+	}))
+	defer server.Close()
+	client, err := qdrant.New(qdrant.Config{BaseURL: server.URL, Collection: "knowledge", HTTPClient: server.Client(), MaxChunks: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks, err := client.ListChunks(context.Background(), "tenant-a", "alice", 10000)
+	if err != nil || len(chunks) != 2 || pages.Load() != 2 {
+		t.Fatalf("paged chunks = %+v pages=%d err=%v", chunks, pages.Load(), err)
+	}
+}
+
 func TestQdrantRejectsInvalidVectorAndRedactsErrors(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +140,53 @@ func TestQdrantRejectsInvalidVectorAndRedactsErrors(t *testing.T) {
 	err = client.UpsertChunks(context.Background(), []rag.Chunk{valid})
 	if err == nil || strings.Contains(err.Error(), "qdrant-secret-body") {
 		t.Fatalf("upstream error leaked: %v", err)
+	}
+}
+
+func TestQdrantPointIDsIncludeTenant(t *testing.T) {
+	ids := make(chan uint64, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Points []struct {
+				ID uint64 `json:"id"`
+			} `json:"points"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		for _, point := range body.Points {
+			ids <- point.ID
+		}
+		_, _ = w.Write([]byte(`{"result":{"status":"acknowledged"}}`))
+	}))
+	defer server.Close()
+	client, err := qdrant.New(qdrant.Config{BaseURL: server.URL, Collection: "knowledge", HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks := []rag.Chunk{
+		{ChunkID: "shared:v1:0000", TenantID: "tenant-a", Embedding: []float32{0.1}},
+		{ChunkID: "shared:v1:0000", TenantID: "tenant-b", Embedding: []float32{0.1}},
+	}
+	if err := client.UpsertChunks(context.Background(), chunks); err != nil {
+		t.Fatal(err)
+	}
+	first, second := <-ids, <-ids
+	if first == second {
+		t.Fatalf("cross-tenant point ID collision: %d", first)
+	}
+}
+
+func TestQdrantTransportErrorDoesNotLeakURL(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	client, err := qdrant.New(qdrant.Config{BaseURL: server.URL, Collection: "knowledge", HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Close()
+	_, err = client.ListChunks(context.Background(), "tenant-a", "alice", 10)
+	if err == nil || strings.Contains(err.Error(), server.URL) {
+		t.Fatalf("transport error leaked URL: %v", err)
 	}
 }
 

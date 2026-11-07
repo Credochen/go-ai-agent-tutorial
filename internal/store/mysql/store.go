@@ -99,8 +99,11 @@ func (s *Store) CreateRun(ctx context.Context, run *store.Run, approval *store.A
 func (s *Store) loadIdempotent(ctx context.Context, run *store.Run, approval *store.Approval) (bool, error) {
 	var runID string
 	err := s.db.QueryRowContext(ctx, "SELECT run_id FROM agent_runs WHERE tenant_id = ? AND idempotency_key = ?", run.TenantID, run.IdempotencyKey).Scan(&runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, store.ErrConflict
+	}
 	if err != nil {
-		return false, mapNotFound(fmt.Errorf("mysql: load idempotent run: %w", err))
+		return false, fmt.Errorf("mysql: load idempotent run: %w", err)
 	}
 	existing, err := s.GetRun(ctx, run.TenantID, runID)
 	if err != nil {
