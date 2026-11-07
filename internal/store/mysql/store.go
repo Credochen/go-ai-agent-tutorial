@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	driver "github.com/go-sql-driver/mysql"
@@ -39,6 +40,20 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) DB() *sql.DB { return s.db }
+
+// jsonEquivalent reports whether two JSON payloads are semantically equal.
+// MySQL normalizes JSON columns (key order, whitespace) on storage, so a
+// replayed create must not compare stored input bytes with the raw request.
+func jsonEquivalent(a, b []byte) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	var first, second any
+	if json.Unmarshal(a, &first) != nil || json.Unmarshal(b, &second) != nil {
+		return false
+	}
+	return reflect.DeepEqual(first, second)
+}
 
 func (s *Store) CreateRun(ctx context.Context, run *store.Run, approval *store.Approval) (bool, error) {
 	if run == nil || run.ID == "" || run.TenantID == "" || run.UserID == "" || run.IdempotencyKey == "" {
@@ -109,7 +124,7 @@ func (s *Store) loadIdempotent(ctx context.Context, run *store.Run, approval *st
 	if err != nil {
 		return false, err
 	}
-	if existing.Kind != run.Kind || existing.UserID != run.UserID || !bytes.Equal(existing.Input, run.Input) {
+	if existing.Kind != run.Kind || existing.UserID != run.UserID || !jsonEquivalent(existing.Input, run.Input) {
 		return false, store.ErrConflict
 	}
 	*run = existing
@@ -236,7 +251,7 @@ func (s *Store) SaveRun(ctx context.Context, run *store.Run, expectedVersion uin
 	if err != nil {
 		return store.Event{}, fmt.Errorf("mysql: lock run: %w", err)
 	}
-	if version != expectedVersion || userID != run.UserID || kind != run.Kind || idempotencyKey != run.IdempotencyKey || !bytes.Equal(input, run.Input) {
+	if version != expectedVersion || userID != run.UserID || kind != run.Kind || idempotencyKey != run.IdempotencyKey || !jsonEquivalent(input, run.Input) {
 		return store.Event{}, store.ErrConflict
 	}
 	now := time.Now().UTC()

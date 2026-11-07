@@ -104,10 +104,17 @@ func TestQdrantWorkbenchChunkStore(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	embedding := func(offset int) []float32 {
+		values := make([]float32, 64)
+		for index := range values {
+			values[index] = float32((index+offset)%8+1) / 8
+		}
+		return values
+	}
 	chunks := []rag.Chunk{
-		{DocumentID: "doc-" + suffix, Version: "v1", ChunkID: "doc-" + suffix + ":v1:0000", TenantID: "tenant-a", AllowedSubjects: nil, Text: "公开 runbook", Embedding: []float32{0.1, 0.2}},
-		{DocumentID: "doc-" + suffix, Version: "v1", ChunkID: "doc-" + suffix + ":v1:0001", TenantID: "tenant-a", AllowedSubjects: []string{"alice"}, Text: "私有 runbook", Embedding: []float32{0.3, 0.4}},
-		{DocumentID: "doc-" + suffix, Version: "v1", ChunkID: "doc-" + suffix + ":v1:0002", TenantID: "tenant-b", Text: "其他租户", Embedding: []float32{0.5, 0.6}},
+		{DocumentID: "doc-" + suffix, Version: "v1", ChunkID: "doc-" + suffix + ":v1:0000", TenantID: "tenant-a", AllowedSubjects: nil, Text: "公开 runbook", Embedding: embedding(0)},
+		{DocumentID: "doc-" + suffix, Version: "v1", ChunkID: "doc-" + suffix + ":v1:0001", TenantID: "tenant-a", AllowedSubjects: []string{"alice"}, Text: "私有 runbook", Embedding: embedding(1)},
+		{DocumentID: "doc-" + suffix, Version: "v1", ChunkID: "doc-" + suffix + ":v1:0002", TenantID: "tenant-b", Text: "其他租户", Embedding: embedding(2)},
 	}
 	if err := vectorStore.UpsertChunks(ctx, chunks); err != nil {
 		t.Fatal(err)
