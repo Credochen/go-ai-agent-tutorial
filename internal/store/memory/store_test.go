@@ -72,6 +72,23 @@ func TestIdempotentChangeReturnsOriginalApproval(t *testing.T) {
 	}
 }
 
+func TestIdempotentRetryCannotInventApproval(t *testing.T) {
+	repository := memory.New()
+	ctx := context.Background()
+	run := testRun("tenant-a", "run-1", "request-1")
+	if _, err := repository.CreateRun(ctx, &run, nil); err != nil {
+		t.Fatal(err)
+	}
+	duplicate := testRun("tenant-a", "run-2", "request-1")
+	approval := &store.Approval{ID: "approval-2", RunID: duplicate.ID, TenantID: duplicate.TenantID, Status: store.ApprovalPending}
+	if _, err := repository.CreateRun(ctx, &duplicate, approval); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("retry invented an unpersisted approval: %v", err)
+	}
+	if _, err := repository.GetApproval(ctx, approval.TenantID, approval.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("invented approval was persisted: %v", err)
+	}
+}
+
 func TestCreateRunRejectsApprovalIDCollision(t *testing.T) {
 	repository := memory.New()
 	ctx := context.Background()
@@ -193,6 +210,74 @@ func TestConcurrentIdempotentCreateHasOneWinner(t *testing.T) {
 	wg.Wait()
 	if winners.Load() != 1 {
 		t.Fatalf("winners = %d", winners.Load())
+	}
+}
+
+func TestConcurrentSaveRunHasOneCASWinner(t *testing.T) {
+	repository := memory.New()
+	ctx := context.Background()
+	run := testRun("tenant-a", "run-1", "request-1")
+	if _, err := repository.CreateRun(ctx, &run, nil); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	var successes atomic.Int32
+	var wg sync.WaitGroup
+	for index := range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			candidate := run
+			candidate.Status = store.StatusRunning
+			_, err := repository.SaveRun(ctx, &candidate, 1, store.Event{Type: fmt.Sprintf("event-%d", index)})
+			if err == nil {
+				successes.Add(1)
+			} else if !errors.Is(err, store.ErrConflict) {
+				t.Errorf("SaveRun: %v", err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if successes.Load() != 1 {
+		t.Fatalf("CAS successes = %d", successes.Load())
+	}
+	events, err := repository.ListEvents(ctx, run.TenantID, run.ID, 0, 100)
+	if err != nil || len(events) != 2 || events[0].Sequence != 1 || events[1].Sequence != 2 || events[0].ID == events[1].ID {
+		t.Fatalf("events after concurrent CAS = %+v, %v", events, err)
+	}
+}
+
+func TestReturnedValuesAreDeepCopied(t *testing.T) {
+	repository := memory.New()
+	ctx := context.Background()
+	run := testRun("tenant-a", "run-1", "request-1")
+	now := time.Now().UTC()
+	run.StartedAt = &now
+	run.Steps = []store.Step{{ID: "step-1", Evidence: json.RawMessage(`{"safe":true}`)}}
+	approval := &store.Approval{ID: "approval-1", RunID: run.ID, TenantID: run.TenantID, Status: store.ApprovalPending, ExpiresAt: now.Add(time.Hour)}
+	if _, err := repository.CreateRun(ctx, &run, approval); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.SaveRun(ctx, &run, 1, store.Event{Type: "run.started", Data: json.RawMessage(`{"safe":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := repository.DecideApproval(ctx, run.TenantID, approval.ID, true, "senior-oncall", now); err != nil {
+		t.Fatal(err)
+	}
+	persisted, _ := repository.GetRun(ctx, run.TenantID, run.ID)
+	persisted.Steps[0].Evidence[2] = 'X'
+	*persisted.StartedAt = now.Add(time.Hour)
+	events, _ := repository.ListEvents(ctx, run.TenantID, run.ID, 1, 10)
+	events[0].Data[2] = 'X'
+	decided, _ := repository.GetApproval(ctx, run.TenantID, approval.ID)
+	*decided.DecidedAt = now.Add(time.Hour)
+	freshRun, _ := repository.GetRun(ctx, run.TenantID, run.ID)
+	freshEvents, _ := repository.ListEvents(ctx, run.TenantID, run.ID, 1, 10)
+	freshApproval, _ := repository.GetApproval(ctx, run.TenantID, approval.ID)
+	if string(freshRun.Steps[0].Evidence) != `{"safe":true}` || !freshRun.StartedAt.Equal(now) || string(freshEvents[0].Data) != `{"safe":true}` || !freshApproval.DecidedAt.Equal(now) {
+		t.Fatalf("returned values alias storage: run=%+v events=%+v approval=%+v", freshRun, freshEvents, freshApproval)
 	}
 }
 

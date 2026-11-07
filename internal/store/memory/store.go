@@ -43,11 +43,16 @@ func (s *Store) CreateRun(_ context.Context, run *store.Run, approval *store.App
 		}
 		*run = cloneRun(existing)
 		if approval != nil {
+			found := false
 			for _, stored := range s.approvals {
 				if stored.TenantID == run.TenantID && stored.RunID == run.ID {
 					*approval = cloneApproval(stored)
+					found = true
 					break
 				}
+			}
+			if !found {
+				return false, store.ErrConflict
 			}
 		}
 		return false, nil
