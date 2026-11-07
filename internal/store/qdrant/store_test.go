@@ -1,0 +1,133 @@
+package qdrant_test
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"go-ai-agent/internal/rag"
+	"go-ai-agent/internal/store/qdrant"
+)
+
+func TestQdrantUpsertScrollAndACL(t *testing.T) {
+	var upserted atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/collections/knowledge/points":
+			if r.Method != http.MethodPut || r.URL.Query().Get("wait") != "true" {
+				t.Fatalf("upsert request = %s %s", r.Method, r.URL.String())
+			}
+			var body struct {
+				Points []struct {
+					ID      uint64          `json:"id"`
+					Vector  []float32       `json:"vector"`
+					Payload json.RawMessage `json:"payload"`
+				} `json:"points"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Points) != 1 || body.Points[0].ID == 0 || len(body.Points[0].Vector) != 2 {
+				t.Fatalf("invalid upsert: %+v, %v", body, err)
+			}
+			upserted.Store(true)
+			_, _ = w.Write([]byte(`{"result":{"status":"acknowledged"}}`))
+		case "/collections/knowledge/points/scroll":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(mustJSON(t, body["filter"])), "tenant-a") || body["limit"] != float64(10) {
+				t.Fatalf("scroll body = %+v", body)
+			}
+			_, _ = w.Write([]byte(`{"result":{"points":[` +
+				`{"id":1,"vector":[0.1,0.2],"payload":{"document_id":"doc-a","version":"v1","section":"runbook","chunk_id":"a:v1:0000","tenant_id":"tenant-a","allowed_subjects":["alice"],"text":"controlled"}},` +
+				`{"id":2,"vector":[0.3,0.4],"payload":{"document_id":"doc-b","version":"v1","section":"secret","chunk_id":"b:v1:0000","tenant_id":"tenant-b","text":"tenant-b-secret"}}` +
+				`],"next_page_offset":null}}`))
+		case "/collections/knowledge/points/delete":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !strings.Contains(string(mustJSON(t, body)), "doc-a") {
+				t.Fatalf("delete body = %+v, %v", body, err)
+			}
+			_, _ = w.Write([]byte(`{"result":{"status":"acknowledged"}}`))
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	client, err := qdrant.New(qdrant.Config{BaseURL: server.URL, Collection: "knowledge", HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := rag.Chunk{DocumentID: "doc-a", Version: "v1", Section: "runbook", ChunkID: "a:v1:0000", TenantID: "tenant-a", AllowedSubjects: []string{"alice"}, Text: "controlled", Embedding: []float32{0.1, 0.2}}
+	if err := client.UpsertChunks(context.Background(), []rag.Chunk{chunk}); err != nil {
+		t.Fatal(err)
+	}
+	if !upserted.Load() {
+		t.Fatal("upsert was not executed")
+	}
+	chunks, err := client.ListChunks(context.Background(), "tenant-a", "alice", 10)
+	if err != nil || len(chunks) != 1 || chunks[0].ChunkID != chunk.ChunkID || chunks[0].Text != "controlled" || len(chunks[0].Embedding) != 2 {
+		t.Fatalf("ListChunks = %+v, %v", chunks, err)
+	}
+	hidden, err := client.ListChunks(context.Background(), "tenant-a", "bob", 10)
+	if err != nil || len(hidden) != 0 {
+		t.Fatalf("subject ACL bypass = %+v, %v", hidden, err)
+	}
+	if err := client.DeleteDocument(context.Background(), "tenant-a", "doc-a", "v1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQdrantRejectsInvalidVectorAndRedactsErrors(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("qdrant-secret-body"))
+	}))
+	defer server.Close()
+	client, err := qdrant.New(qdrant.Config{BaseURL: server.URL, Collection: "knowledge", HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid := rag.Chunk{ChunkID: "invalid", TenantID: "tenant-a", Embedding: []float32{float32(math.NaN())}}
+	if err := client.UpsertChunks(context.Background(), []rag.Chunk{invalid}); err == nil || calls.Load() != 0 {
+		t.Fatalf("invalid vector err=%v calls=%d", err, calls.Load())
+	}
+	valid := invalid
+	valid.Embedding = []float32{0.1}
+	err = client.UpsertChunks(context.Background(), []rag.Chunk{valid})
+	if err == nil || strings.Contains(err.Error(), "qdrant-secret-body") {
+		t.Fatalf("upstream error leaked: %v", err)
+	}
+}
+
+func TestQdrantHonorsHTTPTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(100 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"result":{}}`))
+	}))
+	defer server.Close()
+	httpClient := server.Client()
+	httpClient.Timeout = 20 * time.Millisecond
+	client, err := qdrant.New(qdrant.Config{BaseURL: server.URL, Collection: "knowledge", HTTPClient: httpClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ListChunks(context.Background(), "tenant-a", "alice", 10); err == nil {
+		t.Fatal("expected bounded HTTP timeout")
+	}
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}

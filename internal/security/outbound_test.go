@@ -109,6 +109,21 @@ func TestSecureDialDisablesProxyAndAlternateTLSDial(t *testing.T) {
 	}
 }
 
+func TestInternalSecureDialAllowsOnlyExplicitPrivateService(t *testing.T) {
+	resolver := fakeResolver{ips: []net.IPAddr{{IP: net.ParseIP("172.18.0.5")}}}
+	var dialed string
+	transport := &http.Transport{DialContext: func(_ context.Context, _, address string) (net.Conn, error) {
+		dialed = address
+		return nil, errors.New("stop after address check")
+	}}
+	policy := &outboundPolicy{scheme: "http", hostname: "qdrant", allowPrivate: true}
+	secured := withSafeDial(transport, policy, resolver)
+	_, _ = secured.DialContext(context.Background(), "tcp", "qdrant:6333")
+	if dialed != "172.18.0.5:6333" {
+		t.Fatalf("internal dialed address = %q", dialed)
+	}
+}
+
 func TestSecureDialRejectsSpecialUseIPs(t *testing.T) {
 	for _, rawIP := range []string{"100.64.0.1", "198.18.0.1", "2001:db8::1", "fec0::1"} {
 		t.Run(rawIP, func(t *testing.T) {
@@ -188,5 +203,14 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 func TestNewOutboundClientRejectsNonLoopbackHTTP(t *testing.T) {
 	if _, err := NewOutboundClient("http://192.168.1.10/v1", nil); !errors.Is(err, ErrOutboundDenied) {
 		t.Fatalf("private HTTP error = %v, want ErrOutboundDenied", err)
+	}
+}
+
+func TestNewInternalOutboundClientRequiresExplicitHost(t *testing.T) {
+	if _, err := NewInternalOutboundClient("http://qdrant:6333", nil); err != nil {
+		t.Fatalf("explicit internal service rejected: %v", err)
+	}
+	if _, err := NewInternalOutboundClient("http://user@qdrant:6333", nil); !errors.Is(err, ErrOutboundDenied) {
+		t.Fatalf("internal userinfo error = %v", err)
 	}
 }

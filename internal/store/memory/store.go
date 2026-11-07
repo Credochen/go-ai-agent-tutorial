@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"go-ai-agent/internal/rag"
 	"go-ai-agent/internal/store"
 )
 
@@ -16,6 +17,7 @@ type Store struct {
 	idem      map[string]string
 	events    map[string][]store.Event
 	approvals map[string]store.Approval
+	chunks    map[string]rag.Chunk
 	nextEvent int64
 }
 
@@ -23,6 +25,7 @@ func New() *Store {
 	return &Store{
 		runs: make(map[string]store.Run), idem: make(map[string]string),
 		events: make(map[string][]store.Event), approvals: make(map[string]store.Approval),
+		chunks: make(map[string]rag.Chunk),
 	}
 }
 

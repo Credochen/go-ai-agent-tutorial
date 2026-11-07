@@ -14,14 +14,24 @@ import (
 var ErrOutboundDenied = errors.New("outbound destination is not allowed")
 
 type outboundPolicy struct {
-	scheme     string
-	hostname   string
-	port       string
-	pathPrefix string
+	scheme       string
+	hostname     string
+	port         string
+	pathPrefix   string
+	allowPrivate bool
 }
 
 func NewOutboundClient(baseURL string, client *http.Client) (*http.Client, error) {
-	policy, err := newOutboundPolicy(baseURL)
+	return newOutboundClient(baseURL, client, false)
+}
+
+// NewInternalOutboundClient permits private IPs only for an explicitly configured internal service host.
+func NewInternalOutboundClient(baseURL string, client *http.Client) (*http.Client, error) {
+	return newOutboundClient(baseURL, client, true)
+}
+
+func newOutboundClient(baseURL string, client *http.Client, internal bool) (*http.Client, error) {
+	policy, err := newPolicy(baseURL, internal)
 	if err != nil {
 		return nil, err
 	}
@@ -89,13 +99,17 @@ func (t headerRoundTripper) RoundTrip(request *http.Request) (*http.Response, er
 }
 
 func newOutboundPolicy(raw string) (*outboundPolicy, error) {
+	return newPolicy(raw, false)
+}
+
+func newPolicy(raw string, internal bool) (*outboundPolicy, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil {
 		return nil, ErrOutboundDenied
 	}
 	policy := &outboundPolicy{
 		scheme: strings.ToLower(parsed.Scheme), hostname: strings.ToLower(parsed.Hostname()),
-		port: effectivePort(parsed), pathPrefix: parsed.Path,
+		port: effectivePort(parsed), pathPrefix: parsed.Path, allowPrivate: internal,
 	}
 	if policy.pathPrefix == "" {
 		policy.pathPrefix = "/"
@@ -115,7 +129,7 @@ func (p outboundPolicy) validate(target *url.URL) error {
 	if target.Scheme != "https" && target.Scheme != "http" {
 		return ErrOutboundDenied
 	}
-	if target.Scheme == "http" && !isLoopback(target.Hostname()) {
+	if target.Scheme == "http" && !isLoopback(target.Hostname()) && !p.allowPrivate {
 		return ErrOutboundDenied
 	}
 	targetPath := target.Path
@@ -191,6 +205,9 @@ func withSafeDial(transport *http.Transport, policy *outboundPolicy, resolver ip
 			allowed := ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() &&
 				!ip.IsLinkLocalUnicast() && !ip.IsUnspecified() && !isSpecialUseIP(ip)
 			if allowLoopback && ip.IsLoopback() {
+				allowed = true
+			}
+			if policy.allowPrivate && ip.IsGlobalUnicast() && ip.IsPrivate() && !isSpecialUseIP(ip) {
 				allowed = true
 			}
 			if !allowed {
