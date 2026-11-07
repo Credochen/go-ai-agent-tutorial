@@ -160,6 +160,30 @@ func TestDiagnosisPersistsToolFailureAndUsage(t *testing.T) {
 	}
 }
 
+func TestFailedDiagnosisRetainsPartialEvidenceAndUsage(t *testing.T) {
+	repository := memory.New()
+	service := newService(t, repository, nil, nil)
+	model := mock.NewChatModel(
+		mock.ChatStep{Response: llm.ChatResponse{
+			Message: llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "call-1", Type: "function", Function: llm.FunctionCall{Name: "query_prometheus", Arguments: `{"scenario":"cpu"}`}}}},
+			Usage:   llm.Usage{PromptTokens: 2, TotalTokens: 2},
+		}},
+		mock.ChatStep{Err: &llm.Error{Kind: llm.ErrorTimeout, Err: context.DeadlineExceeded}},
+	)
+	service.Diagnostics = workbench.NewDiagnosticsService(model)
+	run, _, err := service.CreateRun(context.Background(), testActor(), store.KindOpsDiagnosis, json.RawMessage(`{"scenario":"cpu"}`), "request-partial")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ExecuteRun(context.Background(), testActor(), run.ID); err == nil {
+		t.Fatal("expected model failure")
+	}
+	final, _ := service.GetRun(context.Background(), testActor(), run.ID)
+	if final.Status != store.StatusFailed || len(final.Steps) != 1 || final.Usage.TotalTokens != 2 || len(final.Steps[0].Evidence) == 0 {
+		t.Fatalf("partial diagnosis evidence lost: %+v", final)
+	}
+}
+
 func TestRunFailureAndRecovery(t *testing.T) {
 	repository := memory.New()
 	service := newService(t, repository, failingKnowledge{err: context.DeadlineExceeded}, nil)
@@ -191,12 +215,15 @@ func TestRunFailureAndRecovery(t *testing.T) {
 
 func TestCanceledRunPersistsStableFailure(t *testing.T) {
 	repository := memory.New()
-	service := newService(t, repository, failingKnowledge{err: context.Canceled}, nil)
+	service := newService(t, repository, nil, nil)
+	service.Repository = contextCheckingRepository{Store: repository}
 	run, _, err := service.CreateRun(context.Background(), testActor(), store.KindKnowledgeQA, json.RawMessage(`{"query":"cpu"}`), "request-cancel")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.ExecuteRun(context.Background(), testActor(), run.ID); !errors.Is(err, context.Canceled) {
+	ctx, cancel := context.WithCancel(context.Background())
+	service.Knowledge = cancelKnowledge{cancel: cancel}
+	if err := service.ExecuteRun(ctx, testActor(), run.ID); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	final, _ := service.GetRun(context.Background(), testActor(), run.ID)
@@ -242,6 +269,22 @@ func TestCreateRunRejectsUnknownFieldsAndPermissions(t *testing.T) {
 	if _, err := service.GetRun(context.Background(), other, run.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("cross-tenant GetRun = %v", err)
 	}
+}
+
+type cancelKnowledge struct{ cancel context.CancelFunc }
+
+func (k cancelKnowledge) Ask(context.Context, string, int) (rag.Answer, error) {
+	k.cancel()
+	return rag.Answer{}, context.Canceled
+}
+
+type contextCheckingRepository struct{ *memory.Store }
+
+func (r contextCheckingRepository) SaveRun(ctx context.Context, run *store.Run, version uint64, event store.Event) (store.Event, error) {
+	if err := ctx.Err(); err != nil {
+		return store.Event{}, err
+	}
+	return r.Store.SaveRun(ctx, run, version, event)
 }
 
 type failingKnowledge struct{ err error }

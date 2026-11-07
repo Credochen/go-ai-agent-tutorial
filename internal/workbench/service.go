@@ -159,22 +159,20 @@ func (s *Service) ExecuteRun(ctx context.Context, actor identity.Identity, runID
 		}
 		var result agent.Result
 		result, err = s.Diagnostics.Diagnose(ctx, diagnosisInput(run.Input).Scenario)
+		output, steps, usage = diagnosisOutput(result)
 		if err == nil && result.Status != agent.StatusCompleted {
 			err = fmt.Errorf("agent status %s", result.Status)
-		}
-		if err == nil {
-			output, steps, usage = diagnosisOutput(result)
 		}
 	default:
 		err = store.ErrInvalid
 	}
+	run.Output = output
+	run.Steps = steps
+	run.Usage = usage
 	if err != nil {
 		return s.failRun(ctx, &run, err)
 	}
 	run.Status = store.StatusSucceeded
-	run.Output = output
-	run.Steps = steps
-	run.Usage = usage
 	run.FinishedAt = timePointerNow()
 	_, err = s.Repository.SaveRun(ctx, &run, run.Version, store.Event{Type: "run.succeeded", Data: run.Output})
 	return err
@@ -340,10 +338,12 @@ func (s *Service) waitChange(ctx context.Context, run store.Run) error {
 }
 
 func (s *Service) failRun(ctx context.Context, run *store.Run, cause error) error {
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	run.Status = store.StatusFailed
 	run.FailureKind = stableFailure(cause)
 	run.FinishedAt = timePointerNow()
-	_, err := s.Repository.SaveRun(ctx, run, run.Version, store.Event{Type: "run.failed", Data: json.RawMessage(fmt.Sprintf(`{"error_kind":%q}`, run.FailureKind))})
+	_, err := s.Repository.SaveRun(persistCtx, run, run.Version, store.Event{Type: "run.failed", Data: json.RawMessage(fmt.Sprintf(`{"error_kind":%q}`, run.FailureKind))})
 	if err != nil {
 		return err
 	}
