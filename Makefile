@@ -1,4 +1,4 @@
-.PHONY: fmt test race vet check eval-production web-install web-build docker-build compose-up compose-down compose-logs
+.PHONY: fmt test race vet check eval-production web-install web-build web-test docker-build compose-up compose-down compose-logs
 
 fmt:
 	go fmt ./...
@@ -12,15 +12,24 @@ race:
 vet:
 	go vet ./...
 
+# 最终质量门禁：Go 全量验证 + 前端测试与构建 + 部署配置静态校验（含于 test）。
+# 真实 MySQL/Qdrant/Temporal、Compose 全栈与 E2E 由维护者显式执行并记录。
 check: test race vet
 	go mod verify
 	test -z "$$(gofmt -l .)"
 	go test -count=1 ./stages/07-production
 	go run ./cmd/s07-production -eval
 	go test -tags=integration ./test/integration/...
+	# 本地用 install（幂等）；CI 全新环境用 npm ci（见 .github/workflows/ci.yml）
+	npm --prefix web install --no-fund --no-audit
+	npm --prefix web test
+	npm --prefix web run build
 
 eval-production:
 	go run ./cmd/s07-production -eval
+
+web-test: web-install
+	npm --prefix web test
 
 web-install:
 	npm --prefix web install --no-fund --no-audit
