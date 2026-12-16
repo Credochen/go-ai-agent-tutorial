@@ -53,7 +53,7 @@ Activity 失败 → FAILED
 - `ExecuteChange`：按幂等键执行模拟变更。
 - `VerifyChange`：确认资源到达新版本。
 
-每个 Activity 配置 StartToCloseTimeout 和最多三次重试。临时错误可以重试，永久权限错误在当前教学配置下也会重试三次；生产应通过 NonRetryableError 区分，避免无意义重试。
+每个 Activity 使用 `StartToCloseTimeout=5s`、`InitialInterval=1ms`、`MaximumAttempts=3` 的重试配置。临时错误可以重试，永久权限错误在当前教学配置下也会重试三次；生产应通过 `NonRetryableError` 区分，避免无意义重试，也应配置合理的心跳与超时。
 
 ## 5. 人工审批 Signal
 
@@ -139,13 +139,12 @@ API：
 go run ./cmd/s05-api
 ```
 
-创建：
+创建（阶段 5 分支的 API 尚未加认证层，身份字段写在请求体中）：
 
 ```bash
 curl -s http://localhost:8082/changes \
   -H 'Content-Type: application/json' \
-  -H 'X-API-Key: local-requester' \
-  -d '{"resource_id":"pod/api","action":"restart-pod","expected_version":1}'
+  -d '{"tenant_id":"tenant-a","resource_id":"pod/api","action":"restart-pod","expected_version":1,"requested_by":"alice"}'
 ```
 
 API 生成 RunID 和默认幂等键，WorkflowID 为 `change-<run_id>`，并拒绝重复 Workflow ID。
@@ -155,18 +154,16 @@ API 生成 RunID 和默认幂等键，WorkflowID 为 `change-<run_id>`，并拒�
 ```bash
 curl -s http://localhost:8082/changes/<run_id>/approval \
   -H 'Content-Type: application/json' \
-  -H 'X-API-Key: local-approver' \
-  -d '{"approved":true,"expected_version":1}'
+  -d '{"approved":true,"approver":"senior-oncall","expected_version":1}'
 ```
 
 状态：
 
 ```bash
-curl -s http://localhost:8082/changes/<run_id> \
-  -H 'X-API-Key: local-requester'
+curl -s http://localhost:8082/changes/<run_id>
 ```
 
-阶段 7 为本地联调加入 `local-requester` / `local-approver` 两个静态演示凭据，分别授予创建/查询与审批/查询权限。API 从服务端映射得到租户、请求人和审批人，并覆盖请求体中的对应字段。演示凭据不是生产认证方案；真实部署必须接入外部认证、密钥管理和按租户授权，仍不能信任自由文本 Approver。
+阶段 5 分支的 HTTP 示例没有生产认证，仅用于本地联调；请求体内的 `requested_by` 和 `approver` 都是自报字段。阶段 7 为后续分支加入 `local-requester` / `local-approver` 两个静态演示 API Key，服务端据此映射租户、请求人与 `senior-oncall`，并覆盖请求体中的对应字段（`stage/07-production` 起的版本需要加 `-H 'X-API-Key: ...'`，请求体可以省略这些身份字段）。真实部署必须接入外部认证、密钥管理和按租户授权，不能信任自由文本身份。
 
 ## 11. 测试地图
 

@@ -38,13 +38,12 @@ go run ./cmd/s05-worker
 go run ./cmd/s05-api
 ```
 
-创建模拟变更：
+创建模拟变更（阶段 5 分支的 API 还没有认证层，身份字段由请求体传入；从 `stage/07-production` 起改用 `X-API-Key` 并由服务端覆盖这些字段）：
 
 ```bash
 curl -s http://localhost:8082/changes \
   -H 'Content-Type: application/json' \
-  -H 'X-API-Key: local-requester' \
-  -d '{"resource_id":"pod/api","action":"restart-pod","expected_version":1}'
+  -d '{"tenant_id":"tenant-a","resource_id":"pod/api","action":"restart-pod","expected_version":1,"requested_by":"alice"}'
 ```
 
 审批：
@@ -52,18 +51,16 @@ curl -s http://localhost:8082/changes \
 ```bash
 curl -s http://localhost:8082/changes/替换run_id/approval \
   -H 'Content-Type: application/json' \
-  -H 'X-API-Key: local-approver' \
-  -d '{"approved":true,"expected_version":1}'
+  -d '{"approved":true,"approver":"senior-oncall","expected_version":1}'
 ```
 
 查询：
 
 ```bash
-curl -s http://localhost:8082/changes/替换run_id \
-  -H 'X-API-Key: local-requester'
+curl -s http://localhost:8082/changes/替换run_id
 ```
 
-`local-requester` 和 `local-approver` 仅用于本地联调。服务端分别映射到请求人与 `senior-oncall`，请求体中的 `tenant_id`、`requested_by` 和 `approver` 不再作为身份或授权依据；真实部署应替换为外部认证与密钥管理。
+阶段 7 及之后的 API 分支支持 `local-requester` / `local-approver` 两个静态 API Key，分别映射到请求人与 `senior-oncall`，请求体里的 `tenant_id`、`requested_by`、`approver` 会被服务端覆盖，不能再作为身份或授权依据；真实部署应替换为外部认证与密钥管理。
 
 ## Worker 重启集成测试
 

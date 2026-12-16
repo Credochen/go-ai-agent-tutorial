@@ -13,12 +13,14 @@ stateDiagram-v2
     running --> failed: 模型/工具/上下文失败（保留证据）
     waiting_approval --> succeeded: approver 批准→Signal→终态
     waiting_approval --> rejected: approver 拒绝
-    waiting_approval --> failed: 审批超时（approval_expired）
+    waiting_approval --> failed: 审批超时（Workflow=APPROVAL_EXPIRED，failure_kind=workflow_failed）
     queued --> failed: 请求取消/上下文失败
     succeeded --> [*]
     failed --> [*]
     rejected --> [*]
 ```
+
+> 审批超时的完整链路分两处：Temporal 定时器（5 分钟）触发时把 Workflow 状态置为 `APPROVAL_EXPIRED`，`syncChange`（由 `GetRun`/`Recover` 触发）再把它映射为 Run `failed` + `failure_kind=workflow_failed`；如果超过审批记录 `ExpiresAt` 后还调用决策接口，存储层会写 `approval.expired` 事件并返回 409 `approval_expired`。两处不会自动联动，因此“审批过期”后应重新发起变更。
 
 事件流（`agent_events`，append-only，`sequence` 单调）：
 
@@ -91,7 +93,7 @@ curl -s -X POST http://127.0.0.1:8090/api/approvals/$APPROVAL/decision \
   -d '{"approved":true,"expected_version":1}'
 ```
 
-审批后：`waiting_approval → EXECUTING → SUCCEEDED`（SSE 可见 `change.state`），最终 `old_version:1 → new_version:2`、`simulated:true`。重复审批幂等（200，不重发 Signal）。Compose 全栈模式下，worker 日志可见 `AuthorizeApproval → ExecuteChange → VerifyChange` 三个真实 Activity。
+审批后：`waiting_approval → EXECUTING → SUCCEEDED`（SSE 可见 `change.state`），最终 `old_version:1 → new_version:2`、`simulated:true`。重复提交相同审批（同一审批人、同一决定）幂等：Run 已终态时返回 200 且不重发 Signal；首次审批执行期间的并发重复提交由 Workflow 只消费首个决策信号兜底。Compose 全栈模式下，worker 日志可见 `AuthorizeApproval → ExecuteChange → VerifyChange` 三个真实 Activity。
 
 **Web**：审批面板要求先勾选“我已知晓这是模拟变更”才能点批准——双重防误操作。
 
@@ -100,13 +102,13 @@ curl -s -X POST http://127.0.0.1:8090/api/approvals/$APPROVAL/decision \
 | HTTP | error | 含义 / 处置 |
 | --- | --- | --- |
 | 401 | unauthenticated | 缺失/错误 X-API-Key |
-| 400 | invalid | JSON 不合法、未知字段、kind/input 不匹配、Last-Event-ID 非数字 |
-| 403 | permission_denied | 身份缺少该 kind 权限（如 requester 审批） |
+| 400 | invalid_request | JSON 不合法、未知字段、kind/input 不匹配、input 超过 64KiB、`Last-Event-ID`/`?after` 非非负整数 |
+| 403 | forbidden | 身份缺少该 kind 权限（如 requester 审批、approver 创建 Run） |
 | 404 | not_found | Run/Approval 不存在，或**跨租户访问**（不泄露存在性） |
-| 409 | conflict / idempotency_conflict | 版本 CAS 失败；同幂等键不同输入 |
-| 413 | too_large | 请求体超过 70KiB |
-| 504 | timeout | 存储或下游超时（稳定分类） |
-| 500 | internal | 未知错误（响应不含内部细节） |
+| 409 | conflict / approval_expired | conflict：版本 CAS 失败、同幂等键不同输入、审批已被其他决定/审批人更改；approval_expired：审批超过 `ExpiresAt` 后决策 |
+| 413 | request_too_large | HTTP 请求体超过 70KiB |
+| 504 | timeout | 请求上下文被取消或超时（`context.Canceled`/`context.DeadlineExceeded`） |
+| 500 | internal | 未分类错误（如数据库不可用；响应不含内部细节） |
 
 ## REST / SSE 速查
 
@@ -143,3 +145,12 @@ MySQL DDL 非事务，多语句迁移部分失败会停在出错语句并标记 
 
 **Q：如何验证真实持久化？**
 `docker exec mysql mysql -uroot -p workbench -e "SELECT run_id,kind,status FROM agent_runs;"`；Qdrant `POST /collections/workbench/points/scroll`。
+
+**Q：Qdrant 存了向量，为什么检索不是在 Qdrant 里做 ANN？**
+本教学实现中 `KnowledgeService.Ask` 先用 `ListChunks`（`/points/scroll`）把租户可见的 chunk 拉回进程内，再用混合 RAG 在 Go 里打分；Qdrant 充当带租户/ACL 过滤的 chunk 存储。语料变大后应改为服务端向量搜索。另外只有设置 `QDRANT_URL` 时 chunk 才持久化；只配 `MYSQL_DSN` 时 chunk 仍只在内存。
+
+**Q：配置了 `OTEL_EXPORTER_OTLP_ENDPOINT`，为什么 Collector 收不到数据？**
+两个进程调用的是 `observability.Setup(name, nil)`，没有挂 OTLP exporter；Compose 传入的该环境变量当前未被代码读取。当前 trace 只在进程内创建并通过 W3C TraceContext 传播（响应头 `X-Trace-ID`），要导出需自行构造 OTLP exporter 传入 `Setup`。
+
+**Q：Redis 在哪里？**
+没有。Compose 只包含 8 个服务（mysql、qdrant、temporal、temporal-ui、migrate、api、worker、web），本阶段未集成 Redis，也没有启用依赖 Redis 的限流实现。
